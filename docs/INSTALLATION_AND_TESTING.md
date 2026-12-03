@@ -69,26 +69,30 @@ Dokumen ini menjelaskan cara menjalankan aplikasi Android **Our Little Home** (`
 
 ---
 
-## 3B. Opsi Gratis Lainnya: Hugging Face Spaces (Gradio Blank — Tanpa Kartu Kredit)
+## 3B. Opsi Gratis 100% Tanpa Kartu Kredit: Vercel (Hobby Plan)
 
-Karena opsi Docker Space kini berbayar di beberapa akun Hugging Face, gunakan opsi **Gradio → Blank** yang tetap **gratis** dengan folder `backend/hf-gradio-drive`:
+Jika Render meminta verifikasi kartu kredit pada akun Anda, gunakan **Vercel Hobby Plan (`vercel.com`)** yang **100% gratis tanpa kartu kredit sama sekali** dan mendukung folder `backend/cloud-run-drive` secara langsung:
 
-1. Buka [huggingface.co/new-space](https://huggingface.co/new-space), isi nama Space (misal `our-little-home-drive`), pilih **Space SDK: Gradio → Blank**, pilih hardware **Free tier**, pilih **Public**, lalu klik **Create Space**.
-2. Unggah 3 file dari folder `backend/hf-gradio-drive/` (`README.md`, `requirements.txt`, dan `app.py`) ke tab **Files** pada Space Anda.
-3. Buka tab **Settings → Variables and secrets** di Space, lalu isi:
-   - **Variables**:
-     - `GOOGLE_CLOUD_PROJECT` = `gen-lang-client-0466201348`
-     - `FIRESTORE_DATABASE_ID` = `ai-studio-android-ourlittl-344cf49c-6714-49f5-b9b3-e040bab1d1e6`
-     - `INITIAL_ADMIN_EMAIL` = `sofyanandreas1234@gmail.com`
-   - **Secrets**:
-     - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(paste isi JSON Service Account Firebase)*
-     - `GOOGLE_OAUTH_CLIENT_ID` = *(Client ID OAuth Web App)*
-     - `GOOGLE_OAUTH_CLIENT_SECRET` = *(Client Secret OAuth Web App)*
-     - `TOKEN_ENCRYPTION_KEY` = *(teks acak ≥ 32 karakter)*
-     - `OAUTH_STATE_SECRET` = *(teks acak ≥ 32 karakter)*
-     - `GOOGLE_OAUTH_REDIRECT_URI` = `https://<username>-<nama-space>.hf.space/drive/oauth/callback`
-4. Tunggu hingga build selesai (**Running**), lalu buka `https://<username>-<nama-space>.hf.space/healthz` untuk memastikan status `"ok"`.
-5. Daftarkan `https://<username>-<nama-space>.hf.space/drive/oauth/callback` di **Google Cloud Console → Credentials → Authorized redirect URIs**, lalu masukkan `https://<username>-<nama-space>.hf.space` ke `CLOUD_RUN_DRIVE_BASE_URL` di panel **Secrets** AI Studio.
+1. Push proyek ini ke **GitHub** (lewat menu **Push to GitHub** di AI Studio).
+2. Daftar/login gratis di [vercel.com](https://vercel.com/) menggunakan akun **GitHub** Anda (tidak diminta kartu kredit).
+3. Klik **Add New → Project** → pilih repositori GitHub Anda.
+4. Pada pengaturan **Configure Project**:
+   - **Root Directory**: klik **Edit**, pilih `backend/cloud-run-drive`
+   - **Framework Preset**: `Other`
+5. Buka bagian **Environment Variables** dan tambahkan:
+   - `GOOGLE_CLOUD_PROJECT` = `gen-lang-client-0466201348`
+   - `FIRESTORE_DATABASE_ID` = `ai-studio-android-ourlittl-344cf49c-6714-49f5-b9b3-e040bab1d1e6`
+   - `USE_SECRET_MANAGER` = `false`
+   - `INITIAL_ADMIN_EMAIL` = `sofyanandreas1234@gmail.com`
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(paste isi JSON Service Account Firebase)*
+   - `GOOGLE_OAUTH_CLIENT_ID` = *(Client ID OAuth Web App)*
+   - `GOOGLE_OAUTH_CLIENT_SECRET` = *(Client Secret OAuth Web App)*
+   - `TOKEN_ENCRYPTION_KEY` = *(teks acak ≥ 32 karakter)*
+   - `OAUTH_STATE_SECRET` = *(teks acak ≥ 32 karakter)*
+6. Klik **Deploy**. Setelah muncul URL (misal `https://our-little-home-drive.vercel.app`), masuk ke **Settings → Environment Variables** di proyek Vercel tersebut dan tambahkan:
+   - `GOOGLE_OAUTH_REDIRECT_URI` = `https://<url-vercel-anda>.vercel.app/drive/oauth/callback`
+   lalu klik **Redeploy** pada tab **Deployments** agar variabel baru aktif.
+7. Buka `https://<url-vercel-anda>.vercel.app/healthz` untuk memastikan `"status": "ok"`, daftarkan `https://<url-vercel-anda>.vercel.app/drive/oauth/callback` di **Google Cloud Console → Authorized redirect URIs**, lalu masukkan `https://<url-vercel-anda>.vercel.app` ke secret `CLOUD_RUN_DRIVE_BASE_URL` di **AI Studio**.
 
 ---
 

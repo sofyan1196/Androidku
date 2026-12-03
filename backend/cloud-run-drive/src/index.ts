@@ -10,14 +10,23 @@ import { SecretManagerServiceClient } from '@google-cloud/secret-manager';
 import { google, drive_v3 } from 'googleapis';
 import multer from 'multer';
 
-// Initialize Firebase Admin SDK (supports Service Account JSON for free Render/VPS hosting OR GCP ADC)
+// Initialize Firebase Admin SDK (supports Service Account JSON for free Vercel/Render/VPS hosting OR GCP ADC)
 if (!admin.apps.length) {
-  const saRaw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  let saRaw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (
+    (saRaw.startsWith('"') && saRaw.endsWith('"')) ||
+    (saRaw.startsWith("'") && saRaw.endsWith("'"))
+  ) {
+    saRaw = saRaw.slice(1, -1).trim();
+  }
   if (saRaw) {
     const decodedJson = saRaw.startsWith('{')
       ? saRaw
       : Buffer.from(saRaw, 'base64').toString('utf8');
     const credentialObj = JSON.parse(decodedJson);
+    if (typeof credentialObj.private_key === 'string') {
+      credentialObj.private_key = credentialObj.private_key.replace(/\\n/g, '\n');
+    }
     admin.initializeApp({
       credential: admin.credential.cert(credentialObj),
       projectId: credentialObj.project_id || process.env.GOOGLE_CLOUD_PROJECT,
@@ -301,7 +310,9 @@ function verifyOAuthState(state: string): { nonce: string; familyId: string; uid
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   const expected = crypto.createHmac('sha256', OAUTH_STATE_SECRET).update(encoded).digest('base64url');
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
     return null;
   }
   const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
@@ -568,20 +579,20 @@ app.get('/drive/oauth/callback', async (req: Request, res: Response) => {
     }
 
     if (!code || !state) {
-      res.status(400).send('<html><body><h2>Parameter OAuth tidak lengkap.</h2></body></html>`);
+      res.status(400).send('<html><body><h2>Parameter OAuth tidak lengkap.</h2></body></html>');
       return;
     }
 
     const parsedState = verifyOAuthState(state);
     if (!parsedState) {
-      res.status(400).send('<html><body><h2>OAuth state tidak valid atau telah kedaluwarsa.</h2></body></html>`);
+      res.status(400).send('<html><body><h2>OAuth state tidak valid atau telah kedaluwarsa.</h2></body></html>');
       return;
     }
 
     const stateDocRef = db.collection('oauth_states').doc(parsedState.nonce);
     const stateDoc = await stateDocRef.get();
     if (!stateDoc.exists || stateDoc.get('used') === true) {
-      res.status(400).send('<html><body><h2>OAuth state sudah pernah digunakan atau tidak ditemukan.</h2></body></html>`);
+      res.status(400).send('<html><body><h2>OAuth state sudah pernah digunakan atau tidak ditemukan.</h2></body></html>');
       return;
     }
     await stateDocRef.update({ used: true, usedAt: FieldValue.serverTimestamp() });
@@ -628,7 +639,7 @@ app.get('/drive/oauth/callback', async (req: Request, res: Response) => {
     `);
   } catch (err) {
     console.error('OAuth callback error:', err);
-    res.status(500).send('<html><body><h2>Gagal memproses otorisasi Google Drive.</h2></body></html>`);
+    res.status(500).send('<html><body><h2>Gagal memproses otorisasi Google Drive.</h2></body></html>');
   }
 });
 
@@ -829,7 +840,7 @@ async function streamPrivateDriveFile(
   asAttachment: boolean
 ) {
   try {
-    const fileId = req.params.id;
+    const fileId = String(req.params.id || '');
     const familyId = req.familyId!;
 
     // Validate media belongs to this family in Firestore or Drive appProperties
@@ -899,7 +910,7 @@ app.delete(
   (req, res, next) => requireFamilyMember(req, res, next, false),
   async (req: AuthedRequest, res: Response) => {
     try {
-      const fileId = req.params.id;
+      const fileId = String(req.params.id || '');
       const familyId = req.familyId!;
 
       const { drive } = await getAuthorizedDriveClient(familyId);
@@ -924,6 +935,10 @@ app.delete(
 );
 
 const PORT = Number(process.env.PORT || 7860);
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Our Little Home Drive API listening on 0.0.0.0:${PORT} (DB: ${DATABASE_ID})`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Our Little Home Drive API listening on 0.0.0.0:${PORT} (DB: ${DATABASE_ID})`);
+  });
+}
+
+export default app;

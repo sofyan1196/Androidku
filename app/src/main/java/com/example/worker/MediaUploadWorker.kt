@@ -1,6 +1,8 @@
 package com.example.worker
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.work.BackoffPolicy
@@ -11,6 +13,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import java.io.File
+import java.io.FileOutputStream
 import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
@@ -52,21 +56,29 @@ class MediaUploadWorker(
 
             dao.updateState(item.id, UploadQueueStatus.MENGUNGGAH.name, 0, null)
             val uri = Uri.parse(item.localUri)
-            val sizeBytes = resolveFileSize(uri)
+            val rawSizeBytes = resolveFileSize(uri)
+            val optimizedTemp = prepareOptimizedImageIfNeeded(uri, item.mimeType, rawSizeBytes)
+            val uploadLength = optimizedTemp?.length() ?: rawSizeBytes
+            val uploadMime = if (optimizedTemp != null) "image/jpeg" else item.mimeType
 
-            val uploadResult = backend.uploadMedia(
-                familyId = item.familyId,
-                folderKey = item.folderKey,
-                driveFolderId = item.driveFolderId,
-                caption = item.caption,
-                fileName = item.fileName,
-                mimeType = item.mimeType,
-                contentLength = sizeBytes,
-                openStream = { applicationContext.contentResolver.openInputStream(uri) },
-                onProgress = { pct ->
-                    // Best effort progress update is handled synchronously via DAO if needed
-                }
-            )
+            val uploadResult = try {
+                backend.uploadMedia(
+                    familyId = item.familyId,
+                    folderKey = item.folderKey,
+                    driveFolderId = item.driveFolderId,
+                    caption = item.caption,
+                    fileName = item.fileName,
+                    mimeType = uploadMime,
+                    contentLength = uploadLength,
+                    openStream = {
+                        if (optimizedTemp != null) optimizedTemp.inputStream()
+                        else applicationContext.contentResolver.openInputStream(uri)
+                    },
+                    onProgress = { _ -> }
+                )
+            } finally {
+                optimizedTemp?.delete()
+            }
 
             uploadResult.fold(
                 onSuccess = { driveResponse ->
@@ -138,6 +150,43 @@ class MediaUploadWorker(
         }
 
         return if (anyRetryNeeded) Result.retry() else Result.success()
+    }
+
+    private fun prepareOptimizedImageIfNeeded(
+        uri: Uri,
+        mimeType: String,
+        sizeBytes: Long
+    ): File? {
+        if (!mimeType.startsWith("image/") || (sizeBytes in 1L..3_500_000L)) {
+            return null
+        }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            applicationContext.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (maxDim / sampleSize > 2048) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = applicationContext.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+
+            val outFile = File(applicationContext.cacheDir, "opt_${System.currentTimeMillis()}.jpg")
+            var quality = 88
+            while (quality >= 60) {
+                FileOutputStream(outFile).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+                }
+                if (outFile.length() <= 3_500_000L) break
+                quality -= 10
+            }
+            bitmap.recycle()
+            if (outFile.exists() && outFile.length() > 0L) outFile else null
+        }.getOrNull()
     }
 
     private fun resolveFileSize(uri: Uri): Long {
