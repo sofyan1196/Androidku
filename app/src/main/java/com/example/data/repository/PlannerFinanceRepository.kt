@@ -265,4 +265,79 @@ class PlannerFinanceRepository(
             Result.failure(e)
         }
     }
+
+    fun observeSavingsGoals(uid: String): Flow<List<com.example.data.model.FamilySavingsGoal>> {
+        val path = "family_savings_goals"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    com.example.data.model.FamilySavingsGoal::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addSavingsGoal(goal: com.example.data.model.FamilySavingsGoal): Result<Unit> {
+        val path = "family_savings_goals"
+        return try {
+            val uid = requireUserId()
+            require(goal.title.trim().length in 1..120) { "Nama target tabungan wajib diisi." }
+            require(goal.targetAmount > 0.0 && goal.targetAmount <= 10_000_000_000.0) { "Target dana harus lebih dari Rp 0." }
+            require(goal.savedAmount >= 0.0 && goal.savedAmount <= 10_000_000_000.0) { "Saldo awal tidak valid." }
+            val normalized = goal.copy(
+                createdBy = uid,
+                memberUids = (goal.memberUids + uid).distinct().take(10),
+                title = goal.title.trim(),
+                notes = goal.notes?.trim()?.take(400)
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun depositToSavingsGoal(goalId: String, amount: Double): Result<Unit> {
+        val path = "family_savings_goals/$goalId"
+        return try {
+            requireUserId()
+            require(amount > 0.0) { "Nominal setoran harus lebih dari Rp 0." }
+            db.collection("family_savings_goals").document(goalId).update(
+                mapOf(
+                    "savedAmount" to FieldValue.increment(amount),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSavingsGoal(goalId: String): Result<Unit> {
+        val path = "family_savings_goals/$goalId"
+        return try {
+            requireUserId()
+            db.collection("family_savings_goals").document(goalId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }

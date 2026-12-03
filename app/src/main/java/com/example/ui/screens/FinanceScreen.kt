@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,14 +12,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -25,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -48,10 +55,13 @@ import com.example.core.currentMonthKey
 import com.example.core.formatDateId
 import com.example.core.formatRupiah
 import com.example.core.monthLabelId
+import com.example.core.safeEnumValue
 import com.example.data.model.DataVisibility
 import com.example.data.model.Family
+import com.example.data.model.FamilySavingsGoal
 import com.example.data.model.FinanceBudget
 import com.example.data.model.FinanceTransaction
+import com.example.data.model.SavingsGoalCategory
 import com.example.data.model.TransactionType
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
@@ -62,21 +72,27 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
 import com.example.ui.viewmodel.PlannerFinanceViewModel
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FinanceScreen(
     family: Family,
     currentUserId: String,
     transactionsState: UiState<List<FinanceTransaction>>,
     budgetsState: UiState<List<FinanceBudget>>,
+    savingsGoalsState: UiState<List<FamilySavingsGoal>>,
     viewModel: PlannerFinanceViewModel
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddTxDialog by remember { mutableStateOf(false) }
     var showAddBudgetDialog by remember { mutableStateOf(false) }
+    var showAddGoalDialog by remember { mutableStateOf(false) }
+    var depositTargetGoal by remember { mutableStateOf<FamilySavingsGoal?>(null) }
 
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
     val budgets = (budgetsState as? UiState.Success)?.data.orEmpty()
+    val savingsGoals = (savingsGoalsState as? UiState.Success)?.data.orEmpty()
     val totalIncome = transactions.filter { it.txType == TransactionType.PEMASUKAN.name }.sumOf { it.amount }
     val totalExpense = transactions.filter { it.txType == TransactionType.PENGELUARAN.name }.sumOf { it.amount }
 
@@ -85,13 +101,17 @@ fun FinanceScreen(
         topBar = {
             ModuleTopBar(
                 title = "My Finance",
-                subtitle = "Keuangan keluarga & privasi pribadi"
+                subtitle = "Keuangan keluarga & target tabungan impian"
             )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
-                    if (selectedTab == 0) showAddTxDialog = true else showAddBudgetDialog = true
+                    when (selectedTab) {
+                        0 -> showAddTxDialog = true
+                        1 -> showAddBudgetDialog = true
+                        else -> showAddGoalDialog = true
+                    }
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag("finance_add_fab")
@@ -151,12 +171,18 @@ fun FinanceScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Transaksi") }
+                    text = { Text("Transaksi", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Anggaran") }
+                    text = { Text("Anggaran", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Tabungan", maxLines = 1) },
+                    modifier = Modifier.testTag("finance_tab_savings")
                 )
             }
 
@@ -237,7 +263,7 @@ fun FinanceScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 when (budgetsState) {
                     is UiState.Loading -> LoadingStateBox()
                     is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(budgetsState.message) }
@@ -282,6 +308,173 @@ fun FinanceScreen(
                                                 .height(8.dp),
                                             color = if (spent > budget.limitAmount) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                when (savingsGoalsState) {
+                    is UiState.Loading -> LoadingStateBox()
+                    is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(savingsGoalsState.message) }
+                    is UiState.Success -> {
+                        val totalSavedAll = savingsGoals.sumOf { it.savedAmount }
+                        val totalTargetAll = savingsGoals.sumOf { it.targetAmount }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                SoftBlushCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = SoftSageContainer.copy(alpha = 0.65f)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Savings,
+                                            contentDescription = "Tabungan Impian",
+                                            tint = SageSuccess,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Total Tabungan Impian & Pendidikan",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = formatRupiah(totalSavedAll),
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SageSuccess
+                                            )
+                                            if (totalTargetAll > 0.0) {
+                                                Text(
+                                                    text = "Dari total target ${formatRupiah(totalTargetAll)} (${savingsGoals.size} impian)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.applySavingsGoalTemplates(
+                                            familyId = family.id,
+                                            memberUids = family.memberUids,
+                                            existingGoals = savingsGoals
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("savings_template_button")
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Isi Template Tabungan Impian")
+                                }
+                            }
+
+                            if (savingsGoals.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        title = "Belum ada target tabungan impian",
+                                        description = "Buat target Dana Pendidikan Alshamira, Dana Darurat, atau impian rumah tangga bersama suami & istri."
+                                    )
+                                }
+                            } else {
+                                items(savingsGoals, key = { it.id }) { goal ->
+                                    val category = safeEnumValue(goal.category, SavingsGoalCategory.PENDIDIKAN)
+                                    val rawProgress = if (goal.targetAmount > 0.0) {
+                                        (goal.savedAmount / goal.targetAmount).toFloat().coerceIn(0f, 1f)
+                                    } else 0f
+                                    val animatedProgress by animateFloatAsState(
+                                        targetValue = rawProgress,
+                                        label = "savings_progress_${goal.id}"
+                                    )
+                                    val percent = (rawProgress * 100f).roundToInt()
+                                    val isCompleted = goal.targetAmount > 0.0 && goal.savedAmount >= goal.targetAmount
+
+                                    SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StatusPill(
+                                                label = if (isCompleted) "${category.labelId} • Tercapai!" else category.labelId,
+                                                containerColor = if (isCompleted) SoftSageContainer else MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = if (isCompleted) SageSuccess else MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            if (goal.createdBy == currentUserId) {
+                                                IconButton(onClick = { viewModel.deleteSavingsGoal(goal.id) }) {
+                                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Hapus target tabungan")
+                                                }
+                                            }
+                                        }
+                                        Text(goal.title, style = MaterialTheme.typography.titleMedium)
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${formatRupiah(goal.savedAmount)} / ${formatRupiah(goal.targetAmount)}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isCompleted) SageSuccess else MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = "$percent%",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCompleted) SageSuccess else MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        LinearProgressIndicator(
+                                            progress = { animatedProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(10.dp),
+                                            color = if (isCompleted) SageSuccess else MaterialTheme.colorScheme.primary
+                                        )
+                                        if (goal.targetDateMillis != null && goal.targetDateMillis > 0L) {
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = "Target: ${formatDateId(goal.targetDateMillis)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!goal.notes.isNullOrBlank()) {
+                                            Text(
+                                                text = goal.notes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Button(
+                                            onClick = { depositTargetGoal = goal },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("deposit_goal_${goal.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Setor Tabungan")
+                                        }
                                     }
                                 }
                             }
@@ -419,6 +612,137 @@ fun FinanceScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddBudgetDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showAddGoalDialog) {
+        var title by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf(SavingsGoalCategory.PENDIDIKAN) }
+        var targetText by remember { mutableStateOf("") }
+        var initialText by remember { mutableStateOf("") }
+        var notes by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddGoalDialog = false },
+            title = { Text("Target Tabungan Impian") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Nama Impian (mis. Dana TK Alshamira)") },
+                        singleLine = true
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SavingsGoalCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = { category = cat },
+                                label = { Text(cat.labelId) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = targetText,
+                        onValueChange = { targetText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Target Dana (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = initialText,
+                        onValueChange = { initialText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Saldo Awal (opsional, Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Catatan atau Doa Bersama (opsional)") }
+                    )
+                }
+            },
+            confirmButton = {
+                val targetVal = targetText.toDoubleOrNull() ?: 0.0
+                Button(
+                    onClick = {
+                        viewModel.addSavingsGoal(
+                            familyId = family.id,
+                            memberUids = family.memberUids,
+                            title = title,
+                            category = category,
+                            targetAmount = targetVal,
+                            initialSavedAmount = initialText.toDoubleOrNull() ?: 0.0,
+                            targetDateMillis = System.currentTimeMillis() + 365L * 86_400_000L,
+                            notes = notes
+                        )
+                        showAddGoalDialog = false
+                    },
+                    enabled = title.isNotBlank() && targetVal > 0.0
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddGoalDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    val goalToDeposit = depositTargetGoal
+    if (goalToDeposit != null) {
+        var depositText by remember { mutableStateOf("100000") }
+        AlertDialog(
+            onDismissRequest = { depositTargetGoal = null },
+            title = { Text("Setor ke ${goalToDeposit.title}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Terkumpul saat ini: ${formatRupiah(goalToDeposit.savedAmount)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "50 rb" to "50000",
+                            "100 rb" to "100000",
+                            "250 rb" to "250000",
+                            "500 rb" to "500000"
+                        ).forEach { (label, raw) ->
+                            FilterChip(
+                                selected = depositText == raw,
+                                onClick = { depositText = raw },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = depositText,
+                        onValueChange = { depositText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Nominal Setoran (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                val amount = depositText.toDoubleOrNull() ?: 0.0
+                Button(
+                    onClick = {
+                        viewModel.depositToSavingsGoal(goalToDeposit.id, amount, goalToDeposit.title)
+                        depositTargetGoal = null
+                    },
+                    enabled = amount > 0.0
+                ) { Text("Setor Sekarang") }
+            },
+            dismissButton = {
+                TextButton(onClick = { depositTargetGoal = null }) { Text("Batal") }
             }
         )
     }

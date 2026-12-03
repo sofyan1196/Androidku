@@ -125,15 +125,31 @@ service cloud.firestore {
     match /families/{familyId} {
       allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().memberUids;
       allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      // Family creation & deletion are restricted to trusted Cloud Functions / Admin SDK
-      allow create, delete: if false;
+      // Only a single initial family ('our_little_home') can be bootstrapped once when none exists yet
+      allow create: if isSignedIn() &&
+                       familyId == 'our_little_home' &&
+                       !exists(/databases/$(database)/documents/families/our_little_home) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       incoming().driveConnected == false &&
+                       incoming().keys().hasAll(['name', 'createdBy', 'memberUids', 'driveConnected', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'createdBy', 'memberUids', 'driveConnected', 'driveEmail', 'driveRootFolderId', 'driveFolderIds', 'createdAt', 'updatedAt']) &&
+                       isValidFamily(incoming());
+      allow delete: if false;
       allow update: if isSignedIn() &&
                        isValidId(familyId) &&
                        isValidFamily(incoming()) &&
-                       isFamilyAdmin(familyId) &&
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'driveConnected', 'driveEmail', 'driveRootFolderId', 'driveFolderIds', 'updatedAt']);
+                       (
+                         (isFamilyAdmin(familyId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'driveConnected', 'driveEmail', 'driveRootFolderId', 'driveFolderIds', 'updatedAt'])) ||
+                         (isActiveFamilyMember(familyId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          request.auth.uid in incoming().memberUids)
+                       );
     }
 
     // --- 3. FAMILY MEMBERS (Role escalation blocked on client) ---
@@ -154,21 +170,35 @@ service cloud.firestore {
     match /family_members/{memberId} {
       allow get: if isSignedIn() && isValidId(memberId) && (memberId == request.auth.uid || request.auth.uid in existing().memberUids);
       allow list: if isSignedIn() && (existing().uid == request.auth.uid || request.auth.uid in existing().memberUids);
-      // Client can ONLY self-register as FAMILY_MEMBER with a valid active invite code; ADMIN creation requires trusted backend
+      // Either:
+      // 1) First ADMIN created atomically with initial 'our_little_home' family (only when none exists yet), OR
+      // 2) FAMILY_MEMBER self-registration with a valid active invite code
       allow create: if isSignedIn() &&
                        isValidId(memberId) &&
                        memberId == request.auth.uid &&
                        incoming().uid == request.auth.uid &&
-                       incoming().role == 'FAMILY_MEMBER' &&
                        incoming().status == 'ACTIVE' &&
-                       ('inviteCode' in incoming()) &&
-                       isValidId(incoming().inviteCode) &&
-                       incoming().keys().hasAll(['uid', 'familyId', 'displayName', 'role', 'status', 'memberUids', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['uid', 'familyId', 'displayName', 'role', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['uid', 'familyId', 'displayName', 'role', 'status', 'memberUids', 'photoUrl', 'inviteCode', 'relationLabel', 'createdAt', 'updatedAt']) &&
                        isValidFamilyMember(incoming()) &&
-                       exists(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)) &&
-                       get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.active == true &&
-                       get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.familyId == incoming().familyId;
+                       (
+                         (
+                           incoming().familyId == 'our_little_home' &&
+                           incoming().role == 'ADMIN' &&
+                           incoming().memberUids == [request.auth.uid] &&
+                           !exists(/databases/$(database)/documents/families/our_little_home) &&
+                           existsAfter(/databases/$(database)/documents/families/our_little_home) &&
+                           getAfter(/databases/$(database)/documents/families/our_little_home).data.createdBy == request.auth.uid
+                         ) ||
+                         (
+                           incoming().role == 'FAMILY_MEMBER' &&
+                           ('inviteCode' in incoming()) &&
+                           isValidId(incoming().inviteCode) &&
+                           exists(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)) &&
+                           get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.active == true &&
+                           get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.familyId == incoming().familyId
+                         )
+                       );
       // Role and familyId cannot be escalated/changed from client SDK
       allow update: if isSignedIn() &&
                        isValidId(memberId) &&
@@ -756,7 +786,138 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(notificationId) && existing().recipientUid == request.auth.uid;
     }
 
-    // --- 21. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
+    // --- 21. BABY HEALTH LOGS (Quick temperature, medicine, feeding, sleep, symptom logs) ---
+    function isValidBabyHealthLog(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.babyId) &&
+             data.category in ['SUHU', 'OBAT', 'TIDUR', 'MAKAN', 'KELUHAN'] &&
+             isValidString(data.title, 1, 120) &&
+             data.loggedAtMillis is int &&
+             (!('valueLabel' in data) || data.valueLabel == null || isValidString(data.valueLabel, 0, 60)) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_health_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'babyId', 'category', 'title', 'loggedAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'babyId', 'category', 'title', 'loggedAtMillis', 'valueLabel', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidBabyHealthLog(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(logId) &&
+                       isValidBabyHealthLog(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().babyId == existing().babyId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'loggedAtMillis', 'valueLabel', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(logId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 22. WEEKLY MEAL PLANS ---
+    function isValidWeeklyMealPlan(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             data.dayIndex is int && data.dayIndex >= 0 && data.dayIndex <= 6 &&
+             isValidString(data.dayLabel, 1, 30) &&
+             isValidString(data.breakfast, 0, 120) &&
+             isValidString(data.lunchMpasi, 0, 160) &&
+             isValidString(data.dinner, 0, 120) &&
+             data.ingredients is list && data.ingredients.size() <= 30 &&
+             (data.ingredients.size() == 0 || data.ingredients[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /weekly_meal_plans/{planId} {
+      allow get: if isSignedIn() && isValidId(planId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(planId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'dayIndex', 'dayLabel', 'breakfast', 'lunchMpasi', 'dinner', 'ingredients', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'dayIndex', 'dayLabel', 'breakfast', 'lunchMpasi', 'dinner', 'ingredients', 'createdAt', 'updatedAt']) &&
+                       isValidWeeklyMealPlan(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(planId) &&
+                       isValidWeeklyMealPlan(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().dayIndex == existing().dayIndex &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['dayLabel', 'breakfast', 'lunchMpasi', 'dinner', 'ingredients', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(planId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 23. FAMILY SAVINGS GOALS (Education & Dream Savings) ---
+    function isValidSavingsGoal(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 120) &&
+             data.category in ['PENDIDIKAN', 'DARURAT', 'RUMAH', 'LIBURAN', 'LAINNYA'] &&
+             data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 10000000000 &&
+             data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 10000000000 &&
+             (!('targetDateMillis' in data) || data.targetDateMillis == null || data.targetDateMillis is int) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 400)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_savings_goals/{goalId} {
+      allow get: if isSignedIn() && isValidId(goalId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(goalId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'category', 'targetAmount', 'savedAmount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'category', 'targetAmount', 'savedAmount', 'targetDateMillis', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidSavingsGoal(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(goalId) &&
+                       isValidSavingsGoal(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetAmount', 'savedAmount', 'targetDateMillis', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(goalId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 24. FAMILY EMERGENCY CONTACTS ---
+    function isValidEmergencyContact(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.name, 1, 100) &&
+             data.roleCategory in ['DOKTER_ANAK', 'BIDAN', 'RS_IGD', 'KELUARGA', 'AMBULANS'] &&
+             isValidString(data.phoneNumber, 3, 30) &&
+             (!('whatsappNumber' in data) || data.whatsappNumber == null || isValidString(data.whatsappNumber, 0, 30)) &&
+             (!('addressOrNote' in data) || data.addressOrNote == null || isValidString(data.addressOrNote, 0, 300)) &&
+             data.primaryContact is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_emergency_contacts/{contactId} {
+      allow get: if isSignedIn() && isValidId(contactId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(contactId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'name', 'roleCategory', 'phoneNumber', 'primaryContact', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'name', 'roleCategory', 'phoneNumber', 'whatsappNumber', 'addressOrNote', 'primaryContact', 'createdAt', 'updatedAt']) &&
+                       isValidEmergencyContact(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(contactId) &&
+                       isValidEmergencyContact(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roleCategory', 'phoneNumber', 'whatsappNumber', 'addressOrNote', 'primaryContact', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(contactId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 25. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
     match /drive_secrets/{secretDocId} {
       allow read, write: if false;
     }

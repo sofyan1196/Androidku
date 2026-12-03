@@ -4,6 +4,7 @@ import com.example.core.OperationType
 import com.example.core.extractFirestoreRootError
 import com.example.core.handleFirestoreError
 import com.example.data.model.BabyGrowth
+import com.example.data.model.BabyHealthLog
 import com.example.data.model.BabyMilestone
 import com.example.data.model.BabyProfile
 import com.example.data.model.BabyVaccination
@@ -209,6 +210,117 @@ class BabyJournalRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeHealthLogs(uid: String): Flow<List<BabyHealthLog>> {
+        val path = "baby_health_logs"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(BabyHealthLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.loggedAtMillis }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addHealthLog(log: BabyHealthLog): Result<Unit> {
+        val path = "baby_health_logs"
+        return try {
+            val uid = requireUserId()
+            require(log.title.trim().length in 1..120) { "Judul catatan kesehatan wajib diisi." }
+            val normalized = log.copy(
+                createdBy = uid,
+                memberUids = (log.memberUids + uid).distinct().take(10),
+                title = log.title.trim(),
+                valueLabel = log.valueLabel?.trim()?.take(60),
+                notes = log.notes?.trim()?.take(500)
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHealthLog(logId: String): Result<Unit> {
+        val path = "baby_health_logs/$logId"
+        return try {
+            requireUserId()
+            db.collection("baby_health_logs").document(logId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeEmergencyContacts(uid: String): Flow<List<com.example.data.model.EmergencyContact>> {
+        val path = "family_emergency_contacts"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    com.example.data.model.EmergencyContact::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedWith(
+                    compareByDescending<com.example.data.model.EmergencyContact> { it.primaryContact }
+                        .thenBy { it.name }
+                )
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addEmergencyContact(contact: com.example.data.model.EmergencyContact): Result<Unit> {
+        val path = "family_emergency_contacts"
+        return try {
+            val uid = requireUserId()
+            require(contact.name.trim().length in 1..100) { "Nama kontak darurat wajib diisi." }
+            require(contact.phoneNumber.trim().length in 3..30) { "Nomor telepon kontak darurat wajib diisi." }
+            val normalized = contact.copy(
+                createdBy = uid,
+                memberUids = (contact.memberUids + uid).distinct().take(10),
+                name = contact.name.trim(),
+                phoneNumber = contact.phoneNumber.trim().take(30),
+                whatsappNumber = contact.whatsappNumber?.trim()?.take(30),
+                addressOrNote = contact.addressOrNote?.trim()?.take(300)
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEmergencyContact(contactId: String): Result<Unit> {
+        val path = "family_emergency_contacts/$contactId"
+        return try {
+            requireUserId()
+            db.collection("family_emergency_contacts").document(contactId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

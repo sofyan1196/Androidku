@@ -258,7 +258,18 @@ fun FamilyMemoriesScreen(
                         matchesAlbum && matchesSearch && matchesDate
                     }
 
-                    if (filtered.isEmpty()) {
+                    val filteredPending = pendingUploads.filter { item ->
+                        val matchesAlbum = selectedFolder == null || item.folderKey == selectedFolder!!.ruleKey
+                        val matchesSearch = searchQuery.isBlank() ||
+                            item.fileName.contains(searchQuery, ignoreCase = true) ||
+                            (item.caption?.contains(searchQuery, ignoreCase = true) == true)
+                        val matchesDate = dateFilter.days?.let { days ->
+                            item.createdAtMillis >= (now - days * 86_400_000L)
+                        } ?: true
+                        matchesAlbum && matchesSearch && matchesDate
+                    }
+
+                    if (filtered.isEmpty() && filteredPending.isEmpty()) {
                         Box(modifier = Modifier.padding(16.dp)) {
                             EmptyStateCard(
                                 title = "Belum ada memori di filter ini",
@@ -273,6 +284,47 @@ fun FamilyMemoriesScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            items(filteredPending, key = { "local_${it.id}" }) { localItem ->
+                                SoftBlushCard(
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1.1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = Uri.parse(localItem.localUri),
+                                            contentDescription = localItem.caption ?: localItem.fileName,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        if (localItem.mediaType == MediaType.VIDEO.name) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayCircleOutline,
+                                                contentDescription = "Video",
+                                                modifier = Modifier.size(40.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = localItem.caption?.takeIf { it.isNotBlank() } ?: localItem.fileName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Lokal • ${formatDateId(localItem.createdAtMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                             items(filtered, key = { it.id }) { media ->
                                 SoftBlushCard(
                                     modifier = Modifier.fillMaxWidth(),

@@ -23,6 +23,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.Recipe
 import com.example.data.model.ShoppingItem
 import com.example.data.model.ShoppingList
+import com.example.data.model.WeeklyMealPlan
 import com.example.data.remote.DriveBackendClient
 import com.example.data.repository.MediaHomeJournalRepository
 import com.example.worker.MediaUploadWorker
@@ -120,6 +121,15 @@ class MediaHomeJournalViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val weeklyMealPlansState: StateFlow<UiState<List<WeeklyMealPlan>>> =
+        repository.observeWeeklyMealPlans(currentUserId)
+            .map<List<WeeklyMealPlan>, UiState<List<WeeklyMealPlan>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                emit(UiState.Error(friendlyIndonesianError(root, "Gagal memuat perencana menu mingguan")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     fun clearMessage() {
         _message.value = null
     }
@@ -141,14 +151,27 @@ class MediaHomeJournalViewModel(
             val resolver = context.contentResolver
             val folderKey = album?.folderKey ?: fallbackFolderKey.ruleKey
             val safeMembers = (memberUids + currentUserId).distinct().joinToString(",")
+            val cacheDir = java.io.File(context.filesDir, "pending_media").apply { mkdirs() }
             for (uri in uris) {
                 val mimeType = resolver.getType(uri) ?: "image/jpeg"
                 val mediaType = if (mimeType.startsWith("video")) MediaType.VIDEO.name else MediaType.IMAGE.name
+                val ext = if (mediaType == "VIDEO") "mp4" else "jpg"
                 val fileName = resolveDisplayName(context, uri)
-                    ?: "memori_${System.currentTimeMillis()}.${if (mediaType == "VIDEO") "mp4" else "jpg"}"
+                    ?: "memori_${System.currentTimeMillis()}.$ext"
+                val uploadId = UUID.randomUUID().toString()
+                val persistedUri = try {
+                    val destFile = java.io.File(cacheDir, "${uploadId}_$fileName")
+                    resolver.openInputStream(uri)?.use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (destFile.exists() && destFile.length() > 0L) Uri.fromFile(destFile).toString()
+                    else uri.toString()
+                } catch (_: Exception) {
+                    uri.toString()
+                }
                 val entity = PendingUploadEntity(
-                    id = UUID.randomUUID().toString(),
-                    localUri = uri.toString(),
+                    id = uploadId,
+                    localUri = persistedUri,
                     familyId = familyId,
                     memberUidsCsv = safeMembers,
                     createdBy = currentUserId,
@@ -163,8 +186,12 @@ class MediaHomeJournalViewModel(
                 )
                 pendingUploadDao.upsert(entity)
             }
-            MediaUploadWorker.enqueue(context)
-            _message.value = "${uris.size} media ditambahkan ke antrean unggah Google Drive."
+            if (driveBackend.isConfigured()) {
+                MediaUploadWorker.enqueue(context)
+                _message.value = "${uris.size} media ditambahkan ke antrean unggah Google Drive."
+            } else {
+                _message.value = "${uris.size} media tersimpan di galeri lokal (akan otomatis diunggah setelah Drive dihubungkan)."
+            }
         }
     }
 
@@ -383,6 +410,255 @@ class MediaHomeJournalViewModel(
     fun markNotificationRead(notificationId: String) {
         viewModelScope.launch {
             repository.markNotificationRead(notificationId)
+        }
+    }
+
+    fun applyShoppingTemplates(
+        familyId: String,
+        memberUids: List<String>,
+        existingListId: String?,
+        existingItems: List<ShoppingItem>
+    ) {
+        viewModelScope.launch {
+            val targetListId = existingListId ?: run {
+                val created = repository.addShoppingList(
+                    ShoppingList(
+                        familyId = familyId,
+                        createdBy = currentUserId,
+                        memberUids = memberUids,
+                        title = "Belanja Mingguan Keluarga",
+                        storeName = "Pasar / Minimarket"
+                    )
+                )
+                if (created.isFailure) {
+                    _message.value = friendlyIndonesianError(created.exceptionOrNull()!!, "Gagal membuat daftar belanja.")
+                    return@launch
+                }
+                ""
+            }
+            val listId = targetListId.ifBlank {
+                (shoppingListsState.value as? UiState.Success)?.data?.firstOrNull()?.id.orEmpty()
+            }
+            if (listId.isBlank()) {
+                _message.value = "Daftar belanja baru dibuat, ketuk lagi untuk mengisi item template."
+                return@launch
+            }
+            val existingNames = existingItems.filter { it.listId == listId }.map { it.name.lowercase() }.toSet()
+            val essentials = listOf(
+                Triple("Beras Pandan Wangi", "5 kg", "Dapur"),
+                Triple("Telur Ayam", "1 kg", "Dapur"),
+                Triple("Ayam Kampung / Fillet", "500 gr", "MPASI & Lauk"),
+                Triple("Sayur Bayam & Wortel Segar", "2 ikat", "MPASI"),
+                Triple("Buah Pisang & Alpukat", "1 sisir / 2 bh", "MPASI"),
+                Triple("Popok Alshamira", "1 pack", "Kebutuhan Anak"),
+                Triple("Tisu Basah Non-Alkohol", "2 pack", "Kebutuhan Anak"),
+                Triple("Minyak Goreng & Bawang", "1 liter", "Dapur")
+            )
+            var added = 0
+            for ((name, qty, cat) in essentials) {
+                if (name.lowercase() in existingNames) continue
+                val res = repository.addShoppingItem(
+                    ShoppingItem(
+                        familyId = familyId,
+                        createdBy = currentUserId,
+                        memberUids = memberUids,
+                        listId = listId,
+                        name = name,
+                        quantity = qty,
+                        category = cat
+                    )
+                )
+                if (res.isSuccess) added++
+            }
+            _message.value = if (added > 0) {
+                "$added kebutuhan rumah & Alshamira ditambahkan ke daftar belanja."
+            } else {
+                "Semua item template sudah ada di daftar belanja."
+            }
+        }
+    }
+
+    fun applyRecipeTemplates(
+        familyId: String,
+        memberUids: List<String>,
+        existingRecipes: List<Recipe>
+    ) {
+        viewModelScope.launch {
+            val existing = existingRecipes.map { it.title.lowercase() }.toSet()
+            val templates = listOf(
+                Recipe(
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    title = "Bubur Hati Ayam Wortel (MPASI)",
+                    prepMinutes = 25L,
+                    category = "MPASI",
+                    ingredients = listOf("Beras putih 3 sdm", "Hati ayam 1 potong", "Wortel parut 2 sdm", "Bawang putih 1 siung", "Unsalted butter 1 sdt"),
+                    steps = listOf("Tumis bawang putih dengan butter hingga harum.", "Masukkan hati ayam & beras dengan air kaldu.", "Masak lembut sambil diaduk lalu saring sesuai tekstur Alshamira."),
+                    favorite = true
+                ),
+                Recipe(
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    title = "Sup Ayam Jahe Hangat Keluarga",
+                    prepMinutes = 30L,
+                    category = "Rumahan",
+                    ingredients = listOf("Daging ayam 500 gr", "Wortel & kentang", "Jahe geprek 2 cm", "Daun bawang & seledri", "Garam & kaldu jamur"),
+                    steps = listOf("Rebus ayam bersama jahe geprek dengan api kecil.", "Masukkan wortel dan kentang hingga empuk.", "Taburi daun bawang dan sajikan hangat."),
+                    favorite = true
+                ),
+                Recipe(
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    title = "Nasi Tim Ikan Kembung & Brokoli",
+                    prepMinutes = 25L,
+                    category = "MPASI",
+                    ingredients = listOf("Ikan kembung fillet", "Nasi lembek 4 sdm", "Brokoli cincang", "Kaldu ayam kampung", "Minyak zaitun 1 sdt"),
+                    steps = listOf("Kukus ikan kembung hingga matang lalu suwir halus.", "Masak nasi bersama kaldu dan brokoli cincang.", "Sajikan dengan tetesan minyak zaitun."),
+                    favorite = false
+                ),
+                Recipe(
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    title = "Telur Dadar Bayam Keju Cepat",
+                    prepMinutes = 10L,
+                    category = "Sarapan",
+                    ingredients = listOf("Telur 3 butir", "Daun bayam cincang", "Keju parut", "Mentega 1 sdm"),
+                    steps = listOf("Kocok telur bersama bayam dan keju.", "Masak di teflon dengan api kecil hingga matang merata."),
+                    favorite = false
+                )
+            )
+            var added = 0
+            for (recipe in templates) {
+                if (recipe.title.lowercase() in existing) continue
+                if (repository.addRecipe(recipe).isSuccess) added++
+            }
+            _message.value = if (added > 0) {
+                "$added resep favorit MPASI & rumahan ditambahkan."
+            } else {
+                "Semua resep template sudah tersedia."
+            }
+        }
+    }
+
+    fun saveMealPlan(
+        familyId: String,
+        memberUids: List<String>,
+        dayIndex: Int,
+        dayLabel: String,
+        breakfast: String,
+        lunchMpasi: String,
+        dinner: String,
+        ingredientsCsv: String
+    ) {
+        viewModelScope.launch {
+            val ingredients = ingredientsCsv
+                .split(",", "\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .take(30)
+            val res = repository.saveWeeklyMealPlan(
+                WeeklyMealPlan(
+                    id = "${familyId}_day_$dayIndex",
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    dayIndex = dayIndex,
+                    dayLabel = dayLabel,
+                    breakfast = breakfast,
+                    lunchMpasi = lunchMpasi,
+                    dinner = dinner,
+                    ingredients = ingredients
+                )
+            )
+            _message.value = res.fold(
+                onSuccess = { "Menu hari $dayLabel disimpan." },
+                onFailure = { friendlyIndonesianError(it, "Gagal menyimpan menu.") }
+            )
+        }
+    }
+
+    fun applyWeeklyMealTemplates(
+        familyId: String,
+        memberUids: List<String>
+    ) {
+        viewModelScope.launch {
+            val weekMenus = listOf(
+                WeeklyMealPlan("${familyId}_day_0", familyId, currentUserId, memberUids, 0, "Senin", "Telur Dadar & Roti", "Bubur Hati Ayam Wortel (MPASI) + Sup Ayam", "Tumis Kangkung & Tempe Goreng", listOf("Telur", "Hati Ayam", "Wortel", "Kangkung", "Tempe")),
+                WeeklyMealPlan("${familyId}_day_1", familyId, currentUserId, memberUids, 1, "Selasa", "Nasi Uduk Hangat", "Nasi Tim Ikan Kembung & Brokoli", "Sayur Asem & Ikan Bakar", listOf("Ikan Kembung", "Brokoli", "Beras", "Labu Siam")),
+                WeeklyMealPlan("${familyId}_day_2", familyId, currentUserId, memberUids, 2, "Rabu", "Oatmeal Pisang Susu", "Puree Kentang Daging Sapi & Tahu", "Capcay Bakso Udang", listOf("Daging Sapi Giling", "Kentang", "Tahu", "Udang", "Sawi")),
+                WeeklyMealPlan("${familyId}_day_3", familyId, currentUserId, memberUids, 3, "Kamis", "Bubur Kacang Hijau", "Bubur Telur Puyuh & Bayam", "Ayam Kecap & Tumis Buncis", listOf("Kacang Hijau", "Telur Puyuh", "Bayam", "Ayam", "Buncis")),
+                WeeklyMealPlan("${familyId}_day_4", familyId, currentUserId, memberUids, 4, "Jumat", "Nasi Goreng Kampung", "Tim Salmon / Lele & Jagung Manis", "Soto Ayam Bening", listOf("Ikan Lele", "Jagung Manis", "Ayam Kampung", "Tauge")),
+                WeeklyMealPlan("${familyId}_day_5", familyId, currentUserId, memberUids, 5, "Sabtu", "Pancake Pisang Keluarga", "Sup Makaroni Daging & Wortel", "Pecel Lele & Lalapan", listOf("Pisang", "Makaroni", "Daging Sapi", "Timun")),
+                WeeklyMealPlan("${familyId}_day_6", familyId, currentUserId, memberUids, 6, "Minggu", "Sarapan Spesial Keluarga", "Puree Alpukat & Bubur Sumsum MPASI", "Makan Malam Santai Bersama", listOf("Alpukat", "Tepung Beras", "Santan", "Gula Aren"))
+            )
+            var saved = 0
+            for (plan in weekMenus) {
+                if (repository.saveWeeklyMealPlan(plan).isSuccess) saved++
+            }
+            _message.value = if (saved > 0) {
+                "Jadwal menu 1 minggu (Senin–Minggu) siap digunakan."
+            } else {
+                "Gagal memuat template menu mingguan."
+            }
+        }
+    }
+
+    fun sendIngredientsToShopping(
+        familyId: String,
+        memberUids: List<String>,
+        existingListId: String?,
+        existingItems: List<ShoppingItem>,
+        ingredients: List<String>
+    ) {
+        viewModelScope.launch {
+            val cleanIngredients = ingredients.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (cleanIngredients.isEmpty()) {
+                _message.value = "Belum ada bahan untuk dikirim ke daftar belanja."
+                return@launch
+            }
+            var listId = existingListId.orEmpty()
+            if (listId.isBlank()) {
+                repository.addShoppingList(
+                    ShoppingList(
+                        familyId = familyId,
+                        createdBy = currentUserId,
+                        memberUids = memberUids,
+                        title = "Belanja Menu Mingguan",
+                        storeName = "Pasar / Supermarket"
+                    )
+                )
+                listId = (shoppingListsState.value as? UiState.Success)?.data?.firstOrNull()?.id.orEmpty()
+            }
+            if (listId.isBlank()) {
+                _message.value = "Daftar belanja dibuat. Ketuk kirim ulang untuk menambahkan bahan."
+                return@launch
+            }
+            val existingNames = existingItems.filter { it.listId == listId }.map { it.name.lowercase() }.toSet()
+            var added = 0
+            for (ing in cleanIngredients) {
+                if (ing.lowercase() in existingNames) continue
+                val res = repository.addShoppingItem(
+                    ShoppingItem(
+                        familyId = familyId,
+                        createdBy = currentUserId,
+                        memberUids = memberUids,
+                        listId = listId,
+                        name = ing,
+                        quantity = "Secukupnya",
+                        category = "Bahan Masak"
+                    )
+                )
+                if (res.isSuccess) added++
+            }
+            _message.value = if (added > 0) {
+                "$added bahan masakan dikirim ke Daftar Belanja."
+            } else {
+                "Semua bahan tersebut sudah ada di Daftar Belanja."
+            }
         }
     }
 

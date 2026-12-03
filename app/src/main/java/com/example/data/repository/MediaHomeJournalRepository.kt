@@ -13,6 +13,7 @@ import com.example.data.model.Recipe
 import com.example.data.model.ShoppingItem
 import com.example.data.model.ShoppingList
 import com.example.data.model.ShoppingListStatus
+import com.example.data.model.WeeklyMealPlan
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -478,6 +479,65 @@ class MediaHomeJournalRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- WEEKLY MEAL PLANS ---
+    fun observeWeeklyMealPlans(uid: String): Flow<List<WeeklyMealPlan>> {
+        val path = "weekly_meal_plans"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(WeeklyMealPlan::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.dayIndex }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun saveWeeklyMealPlan(plan: WeeklyMealPlan): Result<Unit> {
+        val path = "weekly_meal_plans"
+        return try {
+            val uid = requireUserId()
+            val safeDay = plan.dayIndex.coerceIn(0, 6)
+            val docId = plan.id.ifBlank { "${plan.familyId}_day_$safeDay" }
+            val ref = db.collection(path).document(docId)
+            val snap = ref.get().await()
+            val safeIngredients = plan.ingredients.map { it.trim() }.filter { it.isNotBlank() }.take(30)
+            if (snap.exists()) {
+                ref.update(
+                    mapOf(
+                        "dayLabel" to plan.dayLabel.trim().take(30),
+                        "breakfast" to plan.breakfast.trim().take(120),
+                        "lunchMpasi" to plan.lunchMpasi.trim().take(160),
+                        "dinner" to plan.dinner.trim().take(120),
+                        "ingredients" to safeIngredients,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val normalized = plan.copy(
+                    createdBy = uid,
+                    memberUids = (plan.memberUids + uid).distinct().take(10),
+                    dayIndex = safeDay,
+                    dayLabel = plan.dayLabel.trim().take(30),
+                    breakfast = plan.breakfast.trim().take(120),
+                    lunchMpasi = plan.lunchMpasi.trim().take(160),
+                    dinner = plan.dinner.trim().take(120),
+                    ingredients = safeIngredients
+                )
+                ref.set(normalized.toCreateMap()).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

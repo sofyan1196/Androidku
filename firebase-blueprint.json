@@ -143,6 +143,44 @@
       },
       "required": ["familyId", "createdBy", "memberUids", "category", "limitAmount", "monthKey", "createdAt", "updatedAt"]
     },
+    "FamilySavingsGoal": {
+      "title": "FamilySavingsGoal",
+      "description": "Shared family savings goal (education fund for Alshamira, emergency fund, home, vacation).",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["PENDIDIKAN", "DARURAT", "RUMAH", "LIBURAN", "LAINNYA"] },
+        "targetAmount": { "type": "number" },
+        "savedAmount": { "type": "number" },
+        "targetDateMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "createdBy", "memberUids", "title", "category", "targetAmount", "savedAmount", "createdAt", "updatedAt"]
+    },
+    "EmergencyContact": {
+      "title": "EmergencyContact",
+      "description": "Synced family medical & emergency contact directory.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "roleCategory": { "type": "string", "enum": ["DOKTER_ANAK", "BIDAN", "RS_IGD", "KELUARGA", "AMBULANS"] },
+        "phoneNumber": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "addressOrNote": { "type": "string" },
+        "primaryContact": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "createdBy", "memberUids", "name", "roleCategory", "phoneNumber", "primaryContact", "createdAt", "updatedAt"]
+    },
     "BabyProfile": {
       "title": "BabyProfile",
       "description": "Child profile for Alshamira.",
@@ -221,6 +259,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["familyId", "createdBy", "memberUids", "babyId", "title", "category", "achievedAtMillis", "createdAt", "updatedAt"]
+    },
+    "BabyHealthLog": {
+      "title": "BabyHealthLog",
+      "description": "Quick daily health log for Alshamira (temperature, medicine, sleep, feeding, symptoms).",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "babyId": { "type": "string" },
+        "category": { "type": "string", "enum": ["SUHU", "OBAT", "TIDUR", "MAKAN", "KELUHAN"] },
+        "title": { "type": "string" },
+        "valueText": { "type": "string" },
+        "notes": { "type": "string" },
+        "loggedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "createdBy", "memberUids", "babyId", "category", "title", "valueText", "loggedAtMillis", "createdAt", "updatedAt"]
     },
     "FamilyAlbum": {
       "title": "FamilyAlbum",
@@ -319,6 +376,26 @@
       },
       "required": ["familyId", "createdBy", "memberUids", "title", "prepMinutes", "category", "ingredients", "steps", "favorite", "createdAt", "updatedAt"]
     },
+    "WeeklyMealPlan": {
+      "title": "WeeklyMealPlan",
+      "description": "7-day family & MPASI weekly meal planner entry.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "dayOfWeek": { "type": "integer" },
+        "dayLabel": { "type": "string" },
+        "breakfast": { "type": "string" },
+        "lunch": { "type": "string" },
+        "dinner": { "type": "string" },
+        "mpasiNote": { "type": "string" },
+        "ingredients": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "createdBy", "memberUids", "dayOfWeek", "dayLabel", "breakfast", "lunch", "dinner", "createdAt", "updatedAt"]
+    },
     "JournalEntry": {
       "title": "JournalEntry",
       "description": "Personal or family reflection journal entry with strict owner privacy.",
@@ -382,15 +459,19 @@
     "/planner_tasks/{taskId}": { "schema": { "$ref": "#/entities/PlannerTask" }, "description": "Family tasks" },
     "/finance_transactions/{txId}": { "schema": { "$ref": "#/entities/FinanceTransaction" }, "description": "Income and expense transactions" },
     "/finance_budgets/{budgetId}": { "schema": { "$ref": "#/entities/FinanceBudget" }, "description": "Monthly budgets" },
+    "/family_savings_goals/{goalId}": { "schema": { "$ref": "#/entities/FamilySavingsGoal" }, "description": "Family savings goals and education funds" },
+    "/family_emergency_contacts/{contactId}": { "schema": { "$ref": "#/entities/EmergencyContact" }, "description": "Family emergency and medical contacts" },
     "/baby_profiles/{profileId}": { "schema": { "$ref": "#/entities/BabyProfile" }, "description": "Baby profiles" },
     "/baby_growth/{recordId}": { "schema": { "$ref": "#/entities/BabyGrowth" }, "description": "Baby growth records" },
     "/baby_vaccinations/{vaccineId}": { "schema": { "$ref": "#/entities/BabyVaccination" }, "description": "Baby vaccination schedules" },
     "/baby_milestones/{milestoneId}": { "schema": { "$ref": "#/entities/BabyMilestone" }, "description": "Baby developmental milestones" },
+    "/baby_health_logs/{logId}": { "schema": { "$ref": "#/entities/BabyHealthLog" }, "description": "Quick daily health logs for Alshamira" },
     "/family_albums/{albumId}": { "schema": { "$ref": "#/entities/FamilyAlbum" }, "description": "Drive-backed family albums" },
     "/family_media/{mediaId}": { "schema": { "$ref": "#/entities/FamilyMedia" }, "description": "Private Drive-backed media metadata" },
     "/shopping_lists/{listId}": { "schema": { "$ref": "#/entities/ShoppingList" }, "description": "Household shopping lists" },
     "/shopping_items/{itemId}": { "schema": { "$ref": "#/entities/ShoppingItem" }, "description": "Household shopping items" },
     "/recipes/{recipeId}": { "schema": { "$ref": "#/entities/Recipe" }, "description": "Family recipes" },
+    "/weekly_meal_plans/{planId}": { "schema": { "$ref": "#/entities/WeeklyMealPlan" }, "description": "Weekly family & MPASI meal plans" },
     "/journal_entries/{entryId}": { "schema": { "$ref": "#/entities/JournalEntry" }, "description": "Personal and shared journal entries" },
     "/love_messages/{messageId}": { "schema": { "$ref": "#/entities/LoveMessage" }, "description": "Couple love notes" },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "In-app notifications" }

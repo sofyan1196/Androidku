@@ -287,3 +287,35 @@ data class AppNotification(
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class WeeklyMealPlan(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val dayIndex: Int = 0,
+    val dayLabel: String = "Senin",
+    val breakfast: String = "",
+    val lunchMpasi: String = "",
+    val dinner: String = "",
+    val ingredients: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "familyId" to familyId,
+        "createdBy" to createdBy,
+        "memberUids" to memberUids,
+        "dayIndex" to dayIndex,
+        "dayLabel" to dayLabel,
+        "breakfast" to breakfast,
+        "lunchMpasi" to lunchMpasi,
+        "dinner" to dinner,
+        "ingredients" to ingredients,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+

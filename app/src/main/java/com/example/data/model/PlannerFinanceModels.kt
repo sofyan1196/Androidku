@@ -157,3 +157,43 @@ data class FinanceBudget(
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }
+
+enum class SavingsGoalCategory(val labelId: String) {
+    PENDIDIKAN("Pendidikan Alshamira"),
+    DARURAT("Dana Darurat"),
+    RUMAH("Rumah & Perabot"),
+    LIBURAN("Liburan Keluarga"),
+    LAINNYA("Impian Lainnya")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FamilySavingsGoal(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val title: String = "",
+    val category: String = SavingsGoalCategory.PENDIDIKAN.name,
+    val targetAmount: Double = 0.0,
+    val savedAmount: Double = 0.0,
+    val targetDateMillis: Long? = null,
+    val notes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @Suppress("UNCHECKED_CAST")
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "familyId" to familyId,
+        "createdBy" to createdBy,
+        "memberUids" to memberUids,
+        "title" to title,
+        "category" to category,
+        "targetAmount" to targetAmount,
+        "savedAmount" to savedAmount,
+        "targetDateMillis" to targetDateMillis,
+        "notes" to notes?.takeIf { it.isNotBlank() },
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null } as Map<String, Any>
+}

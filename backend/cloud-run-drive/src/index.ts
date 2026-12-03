@@ -69,7 +69,16 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Healthcheck
+// Root & Healthcheck (Hugging Face Spaces / Cloud Run / Render)
+app.get('/', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'our-little-home-drive',
+    message: 'Backend Our Little Home aktif dan siap digunakan.',
+    healthcheck: '/healthz',
+  });
+});
+
 app.get('/healthz', (_req, res) => {
   res.json({
     status: 'ok',
@@ -914,7 +923,7 @@ app.delete(
   }
 );
 
-const PORT = Number(process.env.PORT || 8080);
-app.listen(PORT, () => {
-  console.log(`Our Little Home Drive API listening on port ${PORT} (DB: ${DATABASE_ID})`);
+const PORT = Number(process.env.PORT || 7860);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Our Little Home Drive API listening on 0.0.0.0:${PORT} (DB: ${DATABASE_ID})`);
 });

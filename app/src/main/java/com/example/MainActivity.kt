@@ -4,6 +4,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -58,6 +69,10 @@ import com.example.auth.signOutUser
 import com.example.core.FirestoreProvider
 import com.example.core.UiState
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppPreferencesRepository
+import com.example.data.local.ThemeMode
+import com.example.data.local.UserAppPreferences
+import com.example.data.model.EventCategory
 import com.example.data.model.Family
 import com.example.data.model.FamilyMember
 import com.example.data.remote.DriveBackendClient
@@ -65,12 +80,15 @@ import com.example.data.repository.AuthFamilyRepository
 import com.example.data.repository.BabyJournalRepository
 import com.example.data.repository.MediaHomeJournalRepository
 import com.example.data.repository.PlannerFinanceRepository
+import com.example.notifications.FamilyAlarmManager
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateBox
+import com.example.ui.screens.AlshamiraRecapScreen
 import com.example.ui.screens.AppRoute
 import com.example.ui.screens.BabyJournalScreen
 import com.example.ui.screens.CloudStorageScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.EmergencyContactsScreen
 import com.example.ui.screens.FamilyMemoriesScreen
 import com.example.ui.screens.FamilyOnboardingGateScreen
 import com.example.ui.screens.FinanceScreen
@@ -81,14 +99,20 @@ import com.example.ui.screens.MyJournalScreen
 import com.example.ui.screens.NotificationsDialog
 import com.example.ui.screens.PlannerScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashDedicationScreen
 import com.example.ui.theme.OurLittleHomeTheme
 import com.example.ui.viewmodel.BabyJournalViewModel
 import com.example.ui.viewmodel.FamilyShellViewModel
 import com.example.ui.viewmodel.MediaHomeJournalViewModel
 import com.example.ui.viewmodel.PlannerFinanceViewModel
+import com.example.widget.FamilyHomeWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private data class BottomTabItem(
     val route: AppRoute,
@@ -102,16 +126,61 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        FamilyAlarmManager.ensureNotificationChannels(this)
         setContent {
-            OurLittleHomeTheme {
-                OurLittleHomeRoot()
+            val prefsRepo = remember { AppPreferencesRepository(applicationContext) }
+            val preferences by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(
+                initialValue = UserAppPreferences()
+            )
+            val systemDark = isSystemInDarkTheme()
+            val isNightMode = when (preferences.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+
+            OurLittleHomeTheme(
+                themeMode = preferences.themeMode,
+                themePalette = preferences.themePalette
+            ) {
+                var showSplash by remember { mutableStateOf(true) }
+                var autoContinueSplash by remember { mutableStateOf(true) }
+
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 500),
+                    label = "root_splash_crossfade"
+                ) { isSplash ->
+                    if (isSplash) {
+                        SplashDedicationScreen(
+                            autoContinue = autoContinueSplash,
+                            onContinue = { showSplash = false }
+                        )
+                    } else {
+                        OurLittleHomeRoot(
+                            preferences = preferences,
+                            prefsRepo = prefsRepo,
+                            isNightMode = isNightMode,
+                            onReplayDedication = {
+                                autoContinueSplash = false
+                                showSplash = true
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun OurLittleHomeRoot(auth: FirebaseAuth = Firebase.auth) {
+fun OurLittleHomeRoot(
+    auth: FirebaseAuth = Firebase.auth,
+    preferences: UserAppPreferences = UserAppPreferences(),
+    prefsRepo: AppPreferencesRepository? = null,
+    isNightMode: Boolean = isSystemInDarkTheme(),
+    onReplayDedication: () -> Unit = {}
+) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
@@ -122,7 +191,11 @@ fun OurLittleHomeRoot(auth: FirebaseAuth = Firebase.auth) {
             AuthenticatedFamilyApp(
                 currentUserId = user.uid,
                 userDisplayName = user.displayName ?: "Anggota Keluarga",
-                userEmail = user.email ?: ""
+                userEmail = user.email ?: "",
+                preferences = preferences,
+                prefsRepo = prefsRepo,
+                isNightMode = isNightMode,
+                onReplayDedication = onReplayDedication
             )
         }
     }
@@ -132,7 +205,11 @@ fun OurLittleHomeRoot(auth: FirebaseAuth = Firebase.auth) {
 private fun AuthenticatedFamilyApp(
     currentUserId: String,
     userDisplayName: String,
-    userEmail: String
+    userEmail: String,
+    preferences: UserAppPreferences,
+    prefsRepo: AppPreferencesRepository?,
+    isNightMode: Boolean,
+    onReplayDedication: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -206,7 +283,11 @@ private fun AuthenticatedFamilyApp(
                         currentUserId = currentUserId,
                         member = member,
                         family = resolvedFamily,
+                        preferences = preferences,
+                        prefsRepo = prefsRepo,
+                        isNightMode = isNightMode,
                         shellViewModel = shellViewModel,
+                        onReplayDedication = onReplayDedication,
                         onSignOut = onSignOutClick
                     )
                 }
@@ -220,9 +301,15 @@ private fun MainFamilyNavigationHost(
     currentUserId: String,
     member: FamilyMember,
     family: Family,
+    preferences: UserAppPreferences,
+    prefsRepo: AppPreferencesRepository?,
+    isNightMode: Boolean,
     shellViewModel: FamilyShellViewModel,
+    onReplayDedication: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val plannerFinanceVm: PlannerFinanceViewModel = viewModel(
         key = "pf_$currentUserId",
         factory = viewModelFactory {
@@ -266,17 +353,21 @@ private fun MainFamilyNavigationHost(
     val tasksState by plannerFinanceVm.tasksState.collectAsStateWithLifecycle()
     val transactionsState by plannerFinanceVm.transactionsState.collectAsStateWithLifecycle()
     val budgetsState by plannerFinanceVm.budgetsState.collectAsStateWithLifecycle()
+    val savingsGoalsState by plannerFinanceVm.savingsGoalsState.collectAsStateWithLifecycle()
 
     val babyProfilesState by babyJournalVm.profilesState.collectAsStateWithLifecycle()
     val growthState by babyJournalVm.growthState.collectAsStateWithLifecycle()
     val vaccinationsState by babyJournalVm.vaccinationsState.collectAsStateWithLifecycle()
     val milestonesState by babyJournalVm.milestonesState.collectAsStateWithLifecycle()
+    val healthLogsState by babyJournalVm.healthLogsState.collectAsStateWithLifecycle()
+    val emergencyContactsState by babyJournalVm.emergencyContactsState.collectAsStateWithLifecycle()
 
     val albumsState by mediaHomeVm.albumsState.collectAsStateWithLifecycle()
     val mediaState by mediaHomeVm.mediaState.collectAsStateWithLifecycle()
     val shoppingListsState by mediaHomeVm.shoppingListsState.collectAsStateWithLifecycle()
     val shoppingItemsState by mediaHomeVm.shoppingItemsState.collectAsStateWithLifecycle()
     val recipesState by mediaHomeVm.recipesState.collectAsStateWithLifecycle()
+    val mealPlansState by mediaHomeVm.weeklyMealPlansState.collectAsStateWithLifecycle()
     val journalState by mediaHomeVm.journalState.collectAsStateWithLifecycle()
     val loveMessagesState by mediaHomeVm.loveMessagesState.collectAsStateWithLifecycle()
     val notificationsState by mediaHomeVm.notificationsState.collectAsStateWithLifecycle()
@@ -304,6 +395,14 @@ private fun MainFamilyNavigationHost(
     }
     LaunchedEffect(mediaMsg) {
         mediaMsg?.let { snackbarHostState.showSnackbar(it); mediaHomeVm.clearMessage() }
+    }
+
+    LaunchedEffect(mealPlansState, loveMessagesState) {
+        val plans = (mealPlansState as? UiState.Success)?.data ?: emptyList()
+        val loves = (loveMessagesState as? UiState.Success)?.data ?: emptyList()
+        if (mealPlansState is UiState.Success || loveMessagesState is UiState.Success) {
+            FamilyHomeWidgetProvider.syncFromFamilyData(context, plans, loves)
+        }
     }
 
     var showNotifications by remember { mutableStateOf(false) }
@@ -347,13 +446,19 @@ private fun MainFamilyNavigationHost(
                 ) {
                     bottomTabs.forEach { tab ->
                         val selected = currentRoute == tab.route.route
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.16f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            label = "tab_icon_scale"
+                        )
                         NavigationBarItem(
                             selected = selected,
                             onClick = { navigateTo(tab.route) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.scale(iconScale)
                                 )
                             },
                             label = { Text(tab.label, maxLines = 1) },
@@ -367,6 +472,10 @@ private fun MainFamilyNavigationHost(
         NavHost(
             navController = navController,
             startDestination = AppRoute.DASHBOARD.route,
+            enterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 14 } },
+            exitTransition = { fadeOut(tween(180)) },
+            popEnterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { -it / 14 } },
+            popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 14 } },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -378,12 +487,51 @@ private fun MainFamilyNavigationHost(
                     eventsState = eventsState,
                     tasksState = tasksState,
                     transactionsState = transactionsState,
+                    savingsGoalsState = savingsGoalsState,
                     babyProfilesState = babyProfilesState,
                     growthState = growthState,
                     vaccinationsState = vaccinationsState,
                     loveMessagesState = loveMessagesState,
                     uploadQueue = uploadQueue,
                     unreadNotifications = unreadNotifs,
+                    isNightMode = isNightMode,
+                    customHeroPhotoPaths = preferences.customHeroPhotoPaths,
+                    onToggleNightMode = {
+                        scope.launch { prefsRepo?.toggleQuickNightMode(isNightMode) }
+                    },
+                    onAddHeroPhoto = { uri ->
+                        scope.launch {
+                            val savedPath = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val dir = File(context.filesDir, "hero_photos").apply { mkdirs() }
+                                    val target = File(dir, "hero_${System.currentTimeMillis()}.jpg")
+                                    context.contentResolver.openInputStream(uri)?.use { input ->
+                                        target.outputStream().use { output -> input.copyTo(output) }
+                                    }
+                                    if (target.exists() && target.length() > 0L) target.absolutePath else null
+                                }.getOrNull()
+                            }
+                            if (savedPath != null) {
+                                prefsRepo?.addCustomHeroPhoto(savedPath)
+                                snackbarHostState.showSnackbar("Foto beranda keluarga berhasil ditambahkan")
+                            }
+                        }
+                    },
+                    onAddSpecialMoment = { title, daysAhead, withAlarm ->
+                        val targetMillis = System.currentTimeMillis() + daysAhead.coerceAtLeast(0L) * 86_400_000L
+                        plannerFinanceVm.addEvent(
+                            familyId = family.id,
+                            memberUids = family.memberUids,
+                            title = title,
+                            eventDateMillis = targetMillis,
+                            category = EventCategory.SPESIAL,
+                            location = "Rumah Kecil Kita",
+                            description = "Hitung mundur momen spesial keluarga",
+                            reminderEnabled = withAlarm && preferences.alarmEnabled,
+                            context = context,
+                            toneMode = preferences.alarmToneMode
+                        )
+                    },
                     onNavigate = navigateTo,
                     onOpenNotifications = { showNotifications = true }
                 )
@@ -393,6 +541,7 @@ private fun MainFamilyNavigationHost(
                     family = family,
                     eventsState = eventsState,
                     tasksState = tasksState,
+                    alarmToneMode = preferences.alarmToneMode,
                     viewModel = plannerFinanceVm
                 )
             }
@@ -402,6 +551,7 @@ private fun MainFamilyNavigationHost(
                     currentUserId = currentUserId,
                     transactionsState = transactionsState,
                     budgetsState = budgetsState,
+                    savingsGoalsState = savingsGoalsState,
                     viewModel = plannerFinanceVm
                 )
             }
@@ -412,7 +562,11 @@ private fun MainFamilyNavigationHost(
                     growthState = growthState,
                     vaccinationsState = vaccinationsState,
                     milestonesState = milestonesState,
-                    viewModel = babyJournalVm
+                    healthLogsState = healthLogsState,
+                    alarmToneMode = preferences.alarmToneMode,
+                    viewModel = babyJournalVm,
+                    onOpenRecapPdf = { navigateTo(AppRoute.ALSHAMIRA_RECAP) },
+                    onOpenEmergencyContacts = { navigateTo(AppRoute.EMERGENCY_CONTACTS) }
                 )
             }
             composable(AppRoute.MEMORIES.route) {
@@ -431,6 +585,7 @@ private fun MainFamilyNavigationHost(
                     listsState = shoppingListsState,
                     itemsState = shoppingItemsState,
                     recipesState = recipesState,
+                    mealPlansState = mealPlansState,
                     viewModel = mediaHomeVm,
                     onBack = { navController.popBackStack() }
                 )
@@ -460,8 +615,57 @@ private fun MainFamilyNavigationHost(
                     familyMembers = familyMembers,
                     adminInvites = adminInvites,
                     uploadQueue = uploadQueue,
+                    preferences = preferences,
                     shellViewModel = shellViewModel,
+                    onUpdateThemeMode = { mode ->
+                        scope.launch { prefsRepo?.setThemeMode(mode) }
+                    },
+                    onUpdateThemePalette = { palette ->
+                        scope.launch { prefsRepo?.setThemePalette(palette) }
+                    },
+                    onUpdateAlarmSettings = { enabled, tone ->
+                        scope.launch {
+                            prefsRepo?.setAlarmSettings(enabled, tone)
+                            if (preferences.dailyRoutineAlarmEnabled) {
+                                if (enabled) {
+                                    FamilyAlarmManager.scheduleDailyRoutineAlarm(
+                                        context = context,
+                                        hour = preferences.dailyRoutineHour,
+                                        minute = preferences.dailyRoutineMinute,
+                                        toneMode = tone
+                                    )
+                                } else {
+                                    FamilyAlarmManager.cancelDailyRoutineAlarm(context)
+                                }
+                            }
+                        }
+                    },
+                    onToggleDailyRoutineAlarm = { enabled, hour, minute ->
+                        scope.launch {
+                            prefsRepo?.setDailyRoutineAlarm(enabled, hour, minute)
+                            if (enabled && preferences.alarmEnabled) {
+                                FamilyAlarmManager.scheduleDailyRoutineAlarm(
+                                    context = context,
+                                    hour = hour,
+                                    minute = minute,
+                                    toneMode = preferences.alarmToneMode
+                                )
+                                snackbarHostState.showSnackbar(
+                                    "Alarm harian disetel pukul ${String.format("%02d:%02d", hour, minute)} WIB"
+                                )
+                            } else {
+                                FamilyAlarmManager.cancelDailyRoutineAlarm(context)
+                            }
+                        }
+                    },
+                    onRemoveHeroPhoto = { path ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { File(path).delete() } }
+                            prefsRepo?.removeCustomHeroPhoto(path)
+                        }
+                    },
                     onOpenCloudStorage = { navigateTo(AppRoute.CLOUD_STORAGE) },
+                    onReplayDedication = onReplayDedication,
                     onSignOut = onSignOut,
                     onBack = { navController.popBackStack() }
                 )
@@ -472,6 +676,26 @@ private fun MainFamilyNavigationHost(
                     family = family,
                     driveState = driveState,
                     shellViewModel = shellViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(AppRoute.EMERGENCY_CONTACTS.route) {
+                EmergencyContactsScreen(
+                    family = family,
+                    profilesState = babyProfilesState,
+                    contactsState = emergencyContactsState,
+                    viewModel = babyJournalVm,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(AppRoute.ALSHAMIRA_RECAP.route) {
+                AlshamiraRecapScreen(
+                    profilesState = babyProfilesState,
+                    growthState = growthState,
+                    vaccinationsState = vaccinationsState,
+                    milestonesState = milestonesState,
+                    healthLogsState = healthLogsState,
+                    loveMessagesState = loveMessagesState,
                     onBack = { navController.popBackStack() }
                 )
             }

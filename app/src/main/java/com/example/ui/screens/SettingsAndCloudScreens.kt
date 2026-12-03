@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,43 +21,70 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.UiState
+import com.example.data.local.AlarmToneMode
 import com.example.data.local.PendingUploadEntity
+import com.example.data.local.ThemeMode
+import com.example.data.local.ThemePalette
 import com.example.data.local.UploadQueueStatus
+import com.example.data.local.UserAppPreferences
 import com.example.data.model.AppNotification
 import com.example.data.model.DriveFolderKey
 import com.example.data.model.Family
 import com.example.data.model.FamilyInvite
 import com.example.data.model.FamilyMember
 import com.example.data.model.MemberRole
+import com.example.notifications.FamilyAlarmManager
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ModuleTopBar
 import com.example.ui.components.SectionHeader
@@ -60,7 +94,10 @@ import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
 import com.example.ui.viewmodel.DriveStorageUiState
 import com.example.ui.viewmodel.FamilyShellViewModel
+import com.example.widget.FamilyHomeWidgetProvider
+import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     member: FamilyMember,
@@ -68,18 +105,49 @@ fun SettingsScreen(
     familyMembers: List<FamilyMember>,
     adminInvites: List<FamilyInvite>,
     uploadQueue: List<PendingUploadEntity>,
+    preferences: UserAppPreferences,
     shellViewModel: FamilyShellViewModel,
+    onUpdateThemeMode: (ThemeMode) -> Unit,
+    onUpdateThemePalette: (ThemePalette) -> Unit,
+    onUpdateAlarmSettings: (Boolean, AlarmToneMode) -> Unit,
+    onToggleDailyRoutineAlarm: (Boolean, Int, Int) -> Unit,
+    onRemoveHeroPhoto: (String) -> Unit,
     onOpenCloudStorage: () -> Unit,
+    onReplayDedication: () -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var isPreviewPlaying by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            FamilyAlarmManager.stopPreviewTone()
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            FamilyAlarmManager.playPreviewTone(context, preferences.alarmToneMode)
+            FamilyAlarmManager.triggerImmediateNotification(
+                context = context,
+                alarmId = 8801,
+                title = "Tes Alarm Rumah Kecil Kita",
+                body = "Notifikasi & musik pengingat aktif di HP Anda.",
+                toneMode = preferences.alarmToneMode
+            )
+            isPreviewPlaying = true
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             ModuleTopBar(
                 title = "Pengaturan",
-                subtitle = "Keluarga, peran & penyimpanan awan",
+                subtitle = "Tema malam, alarm musik, keluarga & cloud",
                 onBack = onBack
             )
         }
@@ -113,6 +181,315 @@ fun SettingsScreen(
                 }
             }
 
+            // Soft Night Mode & Pastel Palette Selector
+            item {
+                SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.DarkMode,
+                            contentDescription = "Mode Malam Lembut",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Tampilan & Mode Malam Lembut", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Nyaman untuk mata saat menemani Alshamira di malam hari.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = preferences.themeMode == mode,
+                                onClick = { onUpdateThemeMode(mode) },
+                                label = { Text(mode.labelId) },
+                                modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Palette,
+                            contentDescription = "Palet Warna",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Nuansa Warna Pastel", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThemePalette.entries.forEach { palette ->
+                            FilterChip(
+                                selected = preferences.themePalette == palette,
+                                onClick = { onUpdateThemePalette(palette) },
+                                label = { Text(palette.labelId) },
+                                modifier = Modifier.testTag("theme_palette_${palette.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Musical Local Alarm & Daily Routine Notifications
+            item {
+                SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Alarm,
+                                contentDescription = "Alarm Pengingat",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Pengingat Otomatis & Alarm HP", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Bunyi musik/nada alarm untuk imunisasi, agenda & rutinitas.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = preferences.alarmEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAlarmSettings(enabled, preferences.alarmToneMode)
+                            },
+                            modifier = Modifier.testTag("settings_alarm_enabled_switch")
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text("Pilih Suara Pengingat", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AlarmToneMode.entries.forEach { tone ->
+                            FilterChip(
+                                selected = preferences.alarmToneMode == tone,
+                                onClick = { onUpdateAlarmSettings(preferences.alarmEnabled, tone) },
+                                label = { Text(tone.labelId) },
+                                modifier = Modifier.testTag("alarm_tone_${tone.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Alarm Rutinitas Harian (${String.format("%02d:%02d", preferences.dailyRoutineHour, preferences.dailyRoutineMinute)} WIB)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Mengingatkan cek vitamin, menu, & jadwal Alshamira setiap hari.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.dailyRoutineAlarmEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !FamilyAlarmManager.hasNotificationPermission(context)
+                                ) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onToggleDailyRoutineAlarm(
+                                    enabled,
+                                    preferences.dailyRoutineHour,
+                                    preferences.dailyRoutineMinute
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_daily_alarm_switch")
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            7 to 0,
+                            7 to 30,
+                            19 to 30,
+                            20 to 30
+                        ).forEach { (h, m) ->
+                            val selected = preferences.dailyRoutineHour == h && preferences.dailyRoutineMinute == m
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onToggleDailyRoutineAlarm(preferences.dailyRoutineAlarmEnabled, h, m)
+                                },
+                                label = { Text(String.format("%02d:%02d", h, m)) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !FamilyAlarmManager.hasNotificationPermission(context)
+                                ) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    FamilyAlarmManager.playPreviewTone(context, preferences.alarmToneMode)
+                                    FamilyAlarmManager.triggerImmediateNotification(
+                                        context = context,
+                                        alarmId = 8801,
+                                        title = "Tes Alarm Rumah Kecil Kita",
+                                        body = "Notifikasi & musik pengingat aktif di HP Anda.",
+                                        toneMode = preferences.alarmToneMode
+                                    )
+                                    isPreviewPlaying = true
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_test_alarm_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Bunyikan Alarm Tes")
+                        }
+                        if (isPreviewPlaying) {
+                            OutlinedButton(
+                                onClick = {
+                                    FamilyAlarmManager.stopPreviewTone()
+                                    isPreviewPlaying = false
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.StopCircle, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Stop")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom Hero Photos management
+            if (preferences.customHeroPhotoPaths.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Foto Sampul Beranda Kustom (${preferences.customHeroPhotoPaths.size})")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(preferences.customHeroPhotoPaths, key = { it }) { path ->
+                            SoftBlushCard(modifier = Modifier.width(140.dp)) {
+                                AsyncImage(
+                                    model = File(path),
+                                    contentDescription = "Foto Beranda Kustom",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(90.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Foto Kustom", style = MaterialTheme.typography.labelSmall)
+                                    IconButton(
+                                        onClick = { onRemoveHeroPhoto(path) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            contentDescription = "Hapus foto beranda",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Home Screen Mini Widget Pin Card
+            item {
+                SoftBlushCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = SoftSageContainer.copy(alpha = 0.6f)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Widgets,
+                            contentDescription = "Widget Layar Depan",
+                            tint = SageSuccess
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Widget Mini Layar Depan HP", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Tampilkan menu harian keluarga & pesan cinta terbaru langsung di layar beranda HP.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            FamilyHomeWidgetProvider.updateAllWidgets(context)
+                            val pinned = FamilyHomeWidgetProvider.requestPinWidget(context)
+                            if (!pinned) {
+                                Toast.makeText(
+                                    context,
+                                    "Tekan lama layar depan HP → Widget → pilih Rumah Kecil Kita.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_pin_widget_button")
+                    ) {
+                        Icon(Icons.Filled.Widgets, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Pasang Widget Menu & Cinta")
+                    }
+                }
+            }
+
             // Cloud Storage shortcut
             item {
                 SoftBlushCard(
@@ -138,6 +515,35 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
+                }
+            }
+
+            // Replay Husband Dedication Splash
+            item {
+                SoftBlushCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_replay_dedication_card"),
+                    onClick = onReplayDedication
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "Pesan Pembuka",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pesan Pembuka dari Sofyan Hadi", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Putar ulang halaman sambutan & dedikasi untuk Himmatul dan Alshamira",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                     }
                 }
             }

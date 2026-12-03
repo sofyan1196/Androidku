@@ -170,6 +170,98 @@ class AuthFamilyRepository(
         }
     }
 
+    suspend fun bootstrapFirstFamilyDirectly(
+        familyName: String,
+        displayName: String,
+        photoUrl: String?,
+        relationLabel: String = "Ayah / Administrator"
+    ): Result<Unit> {
+        val familyId = "our_little_home"
+        val path = "families/$familyId"
+        return try {
+            val uid = requireUserId()
+            val safeFamilyName = familyName.trim().ifBlank { "Our Little Home" }.take(80)
+            val safeDisplayName = displayName.trim().ifBlank { "Sofyan Hadi" }.take(80)
+
+            val familyRef = db.collection("families").document(familyId)
+            val memberRef = db.collection("family_members").document(uid)
+
+            val existingMember = memberRef.get().await()
+            if (existingMember.exists()) {
+                return Result.success(Unit)
+            }
+
+            // Step 1: Atomic 2-doc batch (enforced by firestore.rules: only succeeds if our_little_home doesn't exist yet)
+            val batch = db.batch()
+            batch.set(
+                familyRef,
+                mapOf(
+                    "name" to safeFamilyName,
+                    "createdBy" to uid,
+                    "memberUids" to listOf(uid),
+                    "driveConnected" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val memberPayload = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "familyId" to familyId,
+                "displayName" to safeDisplayName,
+                "role" to MemberRole.ADMIN.name,
+                "status" to MemberStatus.ACTIVE.name,
+                "memberUids" to listOf(uid),
+                "relationLabel" to relationLabel.trim().take(50),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!photoUrl.isNullOrBlank()) {
+                memberPayload["photoUrl"] = photoUrl.take(500)
+            }
+            batch.set(memberRef, memberPayload)
+            batch.commit().await()
+
+            // Step 2: Now family_members/{uid} exists -> seed Alshamira profile, 5 default albums, and update user profile
+            val babyRef = db.collection("baby_profiles").document("alshamira_profile")
+            if (!babyRef.get().await().exists()) {
+                babyRef.set(
+                    mapOf(
+                        "familyId" to familyId,
+                        "createdBy" to uid,
+                        "memberUids" to listOf(uid),
+                        "fullName" to "Alshamira",
+                        "nickname" to "Shamira",
+                        "birthDateMillis" to (System.currentTimeMillis() - 180L * 86_400_000L),
+                        "gender" to "PEREMPUAN",
+                        "bloodType" to "O",
+                        "notes" to "Putri kecil kesayangan Sofyan & Himmatul",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            ensureDefaultAlbums(familyId = familyId, memberUids = listOf(uid))
+
+            val userRef = db.collection("users").document(uid)
+            if (userRef.get().await().exists()) {
+                userRef.update(
+                    mapOf(
+                        "familyId" to familyId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun redeemInviteCode(
         rawCode: String,
         displayName: String,
@@ -216,12 +308,21 @@ class AuthFamilyRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            db.collection("users").document(uid).update(
+            db.collection("families").document(invite.familyId).update(
                 mapOf(
-                    "familyId" to invite.familyId,
+                    "memberUids" to FieldValue.arrayUnion(uid),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val userRef = db.collection("users").document(uid)
+            if (userRef.get().await().exists()) {
+                userRef.update(
+                    mapOf(
+                        "familyId" to invite.familyId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

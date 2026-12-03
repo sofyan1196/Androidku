@@ -105,10 +105,12 @@ test("Users collection isolates PII to owner and rejects list queries", async ()
   await assertFails(sofyanDb.collection("users").get());
 });
 
-test("Client cannot self-assign ADMIN role or create family without trusted backend", async () => {
+test("First user can atomically bootstrap our_little_home once; subsequent users cannot create families or self-assign ADMIN", async () => {
   const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
   const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
 
+  // Stranger cannot create an arbitrary family ID
   await assertFails(
     strangerDb.collection("families").doc("evil_family").set({
       name: "Fake",
@@ -120,10 +122,11 @@ test("Client cannot self-assign ADMIN role or create family without trusted back
     })
   );
 
+  // Stranger cannot self-assign ADMIN without atomically creating our_little_home
   await assertFails(
     strangerDb.collection("family_members").doc(STRANGER_UID).set({
       uid: STRANGER_UID,
-      familyId: FAMILY_ID,
+      familyId: "our_little_home",
       displayName: "Attacker",
       role: "ADMIN",
       status: "ACTIVE",
@@ -132,6 +135,51 @@ test("Client cannot self-assign ADMIN role or create family without trusted back
       updatedAt: ts,
     })
   );
+
+  // First user (Sofyan) atomically bootstraps our_little_home + ADMIN
+  const batch = sofyanDb.batch();
+  batch.set(sofyanDb.collection("families").doc("our_little_home"), {
+    name: "Our Little Home",
+    createdBy: SOFYAN_UID,
+    memberUids: [SOFYAN_UID],
+    driveConnected: false,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(sofyanDb.collection("family_members").doc(SOFYAN_UID), {
+    uid: SOFYAN_UID,
+    familyId: "our_little_home",
+    displayName: "Sofyan Hadi",
+    role: "ADMIN",
+    status: "ACTIVE",
+    memberUids: [SOFYAN_UID],
+    relationLabel: "Suami / Administrator",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Once our_little_home exists, any second user CANNOT self-assign ADMIN even with a batch
+  const evilBatch = strangerDb.batch();
+  evilBatch.set(strangerDb.collection("families").doc("our_little_home"), {
+    name: "Hijack",
+    createdBy: STRANGER_UID,
+    memberUids: [STRANGER_UID],
+    driveConnected: false,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  evilBatch.set(strangerDb.collection("family_members").doc(STRANGER_UID), {
+    uid: STRANGER_UID,
+    familyId: "our_little_home",
+    displayName: "Attacker",
+    role: "ADMIN",
+    status: "ACTIVE",
+    memberUids: [STRANGER_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertFails(evilBatch.commit());
 });
 
 test("Family invite code allows onboarding only as FAMILY_MEMBER", async () => {
@@ -533,3 +581,123 @@ test("Server-only drive_secrets and oauth_states cannot be read or written by an
   await assertFails(sofyanDb.collection("drive_secrets").doc(FAMILY_ID).set({ cipherText: "hack" }));
   await assertFails(sofyanDb.collection("oauth_states").doc("nonce_123").get());
 });
+
+test("Active members can manage baby_health_logs and weekly_meal_plans while strangers are blocked", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    imaDb.collection("baby_health_logs").doc("health_01").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      babyId: BABY_ID,
+      category: "SUHU",
+      title: "Cek Suhu Pagi",
+      valueLabel: "36.8 °C",
+      loggedAtMillis: Date.now() - 1000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanDb.collection("baby_health_logs").doc("health_01").get()
+  );
+
+  await assertFails(
+    strangerDb.collection("baby_health_logs").doc("health_01").get()
+  );
+
+  await assertSucceeds(
+    imaDb.collection("weekly_meal_plans").doc("plan_senin").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      dayIndex: 0,
+      dayLabel: "Senin",
+      breakfast: "Nasi Uduk & Telur Dadar",
+      lunchMpasi: "Bubur Hati Ayam Wortel",
+      dinner: "Sup Ayam Jahe",
+      ingredients: ["Beras", "Telur", "Hati Ayam", "Wortel"],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanDb.collection("weekly_meal_plans").doc("plan_senin").update({
+      dinner: "Soto Ayam Bening",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  await assertFails(
+    strangerDb.collection("weekly_meal_plans").doc("plan_senin").get()
+  );
+});
+
+test("Active members can manage family_savings_goals and family_emergency_contacts while strangers are blocked", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    sofyanDb.collection("family_savings_goals").doc("goal_edu_01").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Dana Pendidikan Alshamira",
+      category: "PENDIDIKAN",
+      targetAmount: 25000000,
+      savedAmount: 1500000,
+      notes: "Setoran rutin bulanan",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    imaDb.collection("family_savings_goals").doc("goal_edu_01").update({
+      savedAmount: 2000000,
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  await assertFails(
+    strangerDb.collection("family_savings_goals").doc("goal_edu_01").get()
+  );
+
+  await assertSucceeds(
+    imaDb.collection("family_emergency_contacts").doc("ec_dsa_01").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      name: "Dr. Rina Sp.A",
+      roleCategory: "DOKTER_ANAK",
+      phoneNumber: "081234567890",
+      whatsappNumber: "6281234567890",
+      addressOrNote: "Poli Anak RSIA",
+      primaryContact: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanDb.collection("family_emergency_contacts")
+      .where("memberUids", "array-contains", SOFYAN_UID)
+      .get()
+  );
+
+  await assertFails(
+    strangerDb.collection("family_emergency_contacts").doc("ec_dsa_01").get()
+  );
+});
+
+

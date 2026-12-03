@@ -315,8 +315,71 @@ fun FamilyOnboardingGateScreen(
 
                 Spacer(Modifier.height(18.dp))
 
-                // Option 1: Join via Invite Code (FAMILY_MEMBER)
-                SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                // Option 1: Mulai Ruang Keluarga Pertama (Langsung Masuk ke Dashboard)
+                SoftBlushCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.AdminPanelSettings,
+                            contentDescription = "Mulai Ruang Keluarga",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Mulai Ruang Keluarga Baru",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (backendConfigured) {
+                            "Langsung siapkan ruang keluarga pertama & profil Alshamira (terhubung ke backend)."
+                        } else {
+                            "Langsung aktifkan Our Little Home di Firebase (gratis tanpa server tambahan). Profil Alshamira dan seluruh 9 modul langsung siap dipakai."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = familyName,
+                        onValueChange = { familyName = it },
+                        label = { Text("Nama Ruang Keluarga") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = { onBootstrapAdminBackend(familyName) },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("bootstrap_family_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Menyiapkan rumah kita...")
+                        } else {
+                            Text("Buat Ruang Keluarga & Masuk")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Option 2: Join via Invite Code (FAMILY_MEMBER / Himmatul)
+                SoftBlushCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.GroupAdd,
@@ -325,13 +388,13 @@ fun FamilyOnboardingGateScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Gabung dengan Kode Undangan",
+                            text = "Sudah Punya Kode Undangan?",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Masukkan kode undangan yang dibuat oleh Administrator (Sofyan) untuk bergabung sebagai Anggota Keluarga.",
+                        text = "Untuk pasangan (Himmatul): masukkan kode undangan yang dibuat oleh Administrator di menu Pengaturan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -354,7 +417,7 @@ fun FamilyOnboardingGateScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(14.dp))
-                    Button(
+                    OutlinedButton(
                         onClick = { onRedeemInvite(inviteCode, relationLabel) },
                         enabled = !isBusy && inviteCode.isNotBlank(),
                         modifier = Modifier
@@ -363,56 +426,6 @@ fun FamilyOnboardingGateScreen(
                             .testTag("redeem_invite_button")
                     ) {
                         Text("Gabung Ruang Keluarga")
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                // Option 2: Trusted Backend Bootstrap (Admin)
-                SoftBlushCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.AdminPanelSettings,
-                            contentDescription = "Aktivasi Admin",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Aktivasi Ruang Keluarga (Backend Terpercaya)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = if (backendConfigured) {
-                            "Backend tepercaya terdeteksi. Anda dapat menginisialisasi ruang keluarga pertama secara aman melalui server."
-                        } else {
-                            "URL backend belum diisi. Deploy backend/cloud-run-drive gratis tanpa kartu kredit di Render.com lalu isi CLOUD_RUN_DRIVE_BASE_URL di Secrets."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = familyName,
-                        onValueChange = { familyName = it },
-                        label = { Text("Nama Ruang Keluarga") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = { onBootstrapAdminBackend(familyName) },
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("bootstrap_family_button")
-                    ) {
-                        Text("Aktivasi via Backend Terpercaya")
                     }
                 }
             }

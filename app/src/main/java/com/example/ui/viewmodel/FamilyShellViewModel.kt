@@ -147,14 +147,22 @@ class FamilyShellViewModel(
         val user = Firebase.auth.currentUser ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val result = driveBackend.bootstrapFamily(
-                familyName = familyName.trim().ifBlank { "Our Little Home" },
-                displayName = user.displayName ?: "Sofyan Hadi"
-            )
+            val result: Result<String> = if (driveBackend.isConfigured()) {
+                driveBackend.bootstrapFamily(
+                    familyName = familyName.trim().ifBlank { "Our Little Home" },
+                    displayName = user.displayName ?: "Sofyan Hadi"
+                ).map { "Ruang keluarga Admin berhasil diaktifkan oleh backend." }
+            } else {
+                authFamilyRepo.bootstrapFirstFamilyDirectly(
+                    familyName = familyName.trim().ifBlank { "Our Little Home" },
+                    displayName = user.displayName ?: "Sofyan Hadi",
+                    photoUrl = user.photoUrl?.toString()
+                ).map { "Selamat datang! Ruang keluarga Our Little Home dan profil Alshamira siap digunakan." }
+            }
             _isBusy.value = false
             _feedbackMessage.value = result.fold(
-                onSuccess = { "Ruang keluarga Admin berhasil diaktifkan oleh backend terpercaya." },
-                onFailure = { it.localizedMessage ?: "Gagal mengaktifkan ruang keluarga di backend." }
+                onSuccess = { it },
+                onFailure = { friendlyIndonesianError(it, "Ruang keluarga sudah dibuat sebelumnya. Gunakan kode undangan untuk bergabung.") }
             )
         }
     }

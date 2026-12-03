@@ -69,6 +69,29 @@ Dokumen ini menjelaskan cara menjalankan aplikasi Android **Our Little Home** (`
 
 ---
 
+## 3B. Opsi Gratis Lainnya: Hugging Face Spaces (Gradio Blank — Tanpa Kartu Kredit)
+
+Karena opsi Docker Space kini berbayar di beberapa akun Hugging Face, gunakan opsi **Gradio → Blank** yang tetap **gratis** dengan folder `backend/hf-gradio-drive`:
+
+1. Buka [huggingface.co/new-space](https://huggingface.co/new-space), isi nama Space (misal `our-little-home-drive`), pilih **Space SDK: Gradio → Blank**, pilih hardware **Free tier**, pilih **Public**, lalu klik **Create Space**.
+2. Unggah 3 file dari folder `backend/hf-gradio-drive/` (`README.md`, `requirements.txt`, dan `app.py`) ke tab **Files** pada Space Anda.
+3. Buka tab **Settings → Variables and secrets** di Space, lalu isi:
+   - **Variables**:
+     - `GOOGLE_CLOUD_PROJECT` = `gen-lang-client-0466201348`
+     - `FIRESTORE_DATABASE_ID` = `ai-studio-android-ourlittl-344cf49c-6714-49f5-b9b3-e040bab1d1e6`
+     - `INITIAL_ADMIN_EMAIL` = `sofyanandreas1234@gmail.com`
+   - **Secrets**:
+     - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(paste isi JSON Service Account Firebase)*
+     - `GOOGLE_OAUTH_CLIENT_ID` = *(Client ID OAuth Web App)*
+     - `GOOGLE_OAUTH_CLIENT_SECRET` = *(Client Secret OAuth Web App)*
+     - `TOKEN_ENCRYPTION_KEY` = *(teks acak ≥ 32 karakter)*
+     - `OAUTH_STATE_SECRET` = *(teks acak ≥ 32 karakter)*
+     - `GOOGLE_OAUTH_REDIRECT_URI` = `https://<username>-<nama-space>.hf.space/drive/oauth/callback`
+4. Tunggu hingga build selesai (**Running**), lalu buka `https://<username>-<nama-space>.hf.space/healthz` untuk memastikan status `"ok"`.
+5. Daftarkan `https://<username>-<nama-space>.hf.space/drive/oauth/callback` di **Google Cloud Console → Credentials → Authorized redirect URIs**, lalu masukkan `https://<username>-<nama-space>.hf.space` ke `CLOUD_RUN_DRIVE_BASE_URL` di panel **Secrets** AI Studio.
+
+---
+
 ## 4. Opsi Alternatif: Cloud Run + Secret Manager (Jika Memakai GCP Billing)
 
 Jika Anda nanti ingin memakai Cloud Run + Google Secret Manager (`USE_SECRET_MANAGER=true`):

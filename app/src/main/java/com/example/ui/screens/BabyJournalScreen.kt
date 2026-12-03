@@ -14,21 +14,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Healing
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -48,7 +60,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,8 +71,12 @@ import com.example.R
 import com.example.core.UiState
 import com.example.core.calculateBabyAgeLabel
 import com.example.core.formatDateId
+import com.example.core.formatDateTimeId
 import com.example.core.safeEnumValue
+import com.example.data.local.AlarmToneMode
 import com.example.data.model.BabyGrowth
+import com.example.data.model.BabyHealthCategory
+import com.example.data.model.BabyHealthLog
 import com.example.data.model.BabyMilestone
 import com.example.data.model.BabyProfile
 import com.example.data.model.BabyVaccination
@@ -82,13 +100,22 @@ fun BabyJournalScreen(
     growthState: UiState<List<BabyGrowth>>,
     vaccinationsState: UiState<List<BabyVaccination>>,
     milestonesState: UiState<List<BabyMilestone>>,
-    viewModel: BabyJournalViewModel
+    healthLogsState: UiState<List<BabyHealthLog>>,
+    alarmToneMode: AlarmToneMode,
+    viewModel: BabyJournalViewModel,
+    onOpenRecapPdf: () -> Unit = {},
+    onOpenEmergencyContacts: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showAddGrowthDialog by remember { mutableStateOf(false) }
     var showAddVaccineDialog by remember { mutableStateOf(false) }
     var showAddMilestoneDialog by remember { mutableStateOf(false) }
+    var showAddHealthDialog by remember { mutableStateOf(false) }
+    var presetHealthCategory by remember { mutableStateOf(BabyHealthCategory.SUHU) }
+    var presetHealthTitle by remember { mutableStateOf("") }
+    var presetHealthValue by remember { mutableStateOf("") }
 
     val profile = (profilesState as? UiState.Success)?.data?.firstOrNull()
     val babyId = profile?.id?.ifBlank { "${family.id}_alshamira" } ?: "${family.id}_alshamira"
@@ -97,8 +124,8 @@ fun BabyJournalScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             ModuleTopBar(
-                title = "Baby Journal",
-                subtitle = "Tumbuh kembang & imunisasi Alshamira"
+                title = "Jurnal Alshamira",
+                subtitle = "Tumbuh kembang, imunisasi & kesehatan cepat"
             )
         },
         floatingActionButton = {
@@ -107,7 +134,13 @@ fun BabyJournalScreen(
                     when (selectedTab) {
                         0 -> showAddGrowthDialog = true
                         1 -> showAddVaccineDialog = true
-                        else -> showAddMilestoneDialog = true
+                        2 -> showAddMilestoneDialog = true
+                        else -> {
+                            presetHealthCategory = BabyHealthCategory.SUHU
+                            presetHealthTitle = ""
+                            presetHealthValue = ""
+                            showAddHealthDialog = true
+                        }
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -122,7 +155,7 @@ fun BabyJournalScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Alshamira Profile Card
+            // Alshamira Profile Card with Real Photo
             SoftBlushCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -164,10 +197,41 @@ fun BabyJournalScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenRecapPdf,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("baby_open_recap_button")
+                ) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Rekap & PDF", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenEmergencyContacts,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("baby_open_emergency_button")
+                ) {
+                    Icon(Icons.Filled.LocalHospital, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kontak Darurat", maxLines = 1)
+                }
+            }
+
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Tumbuh") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Vaksin") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Milestone") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Tumbuh", maxLines = 1) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Vaksin", maxLines = 1) })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Milestone", maxLines = 1) })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Kesehatan", maxLines = 1) })
             }
 
             when (selectedTab) {
@@ -183,9 +247,7 @@ fun BabyJournalScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 if (records.size >= 2) {
-                                    item {
-                                        GrowthWeightChartCard(records)
-                                    }
+                                    item { GrowthWeightChartCard(records) }
                                 }
                                 if (records.isEmpty()) {
                                     item {
@@ -233,11 +295,50 @@ fun BabyJournalScreen(
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                item {
+                                    SoftBlushCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Template Imunisasi IDAI", style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    "Isi otomatis jadwal HB-0 s/d Campak MR + pengingat alarm.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.applyIdaiVaccineTemplates(
+                                                    familyId = family.id,
+                                                    memberUids = family.memberUids,
+                                                    babyId = babyId,
+                                                    birthDateMillis = profile?.birthDateMillis ?: 0L,
+                                                    existingVaccines = vaccines,
+                                                    context = context,
+                                                    toneMode = alarmToneMode
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("baby_vaccine_template_button")
+                                        ) {
+                                            Text("Isi Jadwal Imunisasi Siap Pakai")
+                                        }
+                                    }
+                                }
+
                                 if (vaccines.isEmpty()) {
                                     item {
                                         EmptyStateCard(
                                             title = "Jadwal imunisasi masih kosong",
-                                            description = "Tambahkan jadwal imunisasi Alshamira agar Bunda & Ayah tidak terlewat."
+                                            description = "Ketuk tombol template di atas agar semua jadwal vaksin langsung terisi."
                                         )
                                     }
                                 } else {
@@ -278,7 +379,7 @@ fun BabyJournalScreen(
                         }
                     }
                 }
-                else -> {
+                2 -> {
                     when (milestonesState) {
                         is UiState.Loading -> LoadingStateBox()
                         is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(milestonesState.message) }
@@ -289,11 +390,30 @@ fun BabyJournalScreen(
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                item {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.applyMilestoneTemplates(
+                                                familyId = family.id,
+                                                memberUids = family.memberUids,
+                                                babyId = babyId,
+                                                existingMilestones = milestones
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("baby_milestone_template_button")
+                                    ) {
+                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Isi Checklist Milestone Bayi")
+                                    }
+                                }
                                 if (milestones.isEmpty()) {
                                     item {
                                         EmptyStateCard(
                                             title = "Abadikan milestone pertama Alshamira",
-                                            description = "Catat momen senyum pertama, tengkurap, kata pertama, atau langkah pertamanya."
+                                            description = "Gunakan checklist siap pakai di atas atau ketuk + untuk menulis momen baru."
                                         )
                                     }
                                 } else {
@@ -316,6 +436,151 @@ fun BabyJournalScreen(
                                             if (!item.story.isNullOrBlank()) {
                                                 Spacer(Modifier.height(4.dp))
                                                 Text(item.story, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    when (healthLogsState) {
+                        is UiState.Loading -> LoadingStateBox()
+                        is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(healthLogsState.message) }
+                        is UiState.Success -> {
+                            val logs = healthLogsState.data
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "Catat Cepat Kesehatan & Rutinitas Alshamira",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            item {
+                                                AssistChip(
+                                                    onClick = {
+                                                        presetHealthCategory = BabyHealthCategory.SUHU
+                                                        presetHealthTitle = "Cek Suhu Tubuh"
+                                                        presetHealthValue = "36.8 °C"
+                                                        showAddHealthDialog = true
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Filled.Thermostat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                    label = { Text("Suhu Tubuh") }
+                                                )
+                                            }
+                                            item {
+                                                AssistChip(
+                                                    onClick = {
+                                                        presetHealthCategory = BabyHealthCategory.OBAT
+                                                        presetHealthTitle = "Minum Vitamin / Obat"
+                                                        presetHealthValue = "Sudah diberikan"
+                                                        showAddHealthDialog = true
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Filled.Medication, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                    label = { Text("Obat/Vitamin") }
+                                                )
+                                            }
+                                            item {
+                                                AssistChip(
+                                                    onClick = {
+                                                        viewModel.addHealthLog(
+                                                            familyId = family.id,
+                                                            memberUids = family.memberUids,
+                                                            babyId = babyId,
+                                                            category = BabyHealthCategory.TIDUR,
+                                                            title = "Tidur Nyenyak",
+                                                            valueLabel = "Pulas",
+                                                            notes = "Dicatat cepat oleh orang tua"
+                                                        )
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                    label = { Text("1-Klik Tidur") }
+                                                )
+                                            }
+                                            item {
+                                                AssistChip(
+                                                    onClick = {
+                                                        viewModel.addHealthLog(
+                                                            familyId = family.id,
+                                                            memberUids = family.memberUids,
+                                                            babyId = babyId,
+                                                            category = BabyHealthCategory.MAKAN,
+                                                            title = "ASI / MPASI Lahap",
+                                                            valueLabel = "Habis",
+                                                            notes = "Dicatat cepat oleh orang tua"
+                                                        )
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                    label = { Text("1-Klik Makan/ASI") }
+                                                )
+                                            }
+                                            item {
+                                                AssistChip(
+                                                    onClick = {
+                                                        presetHealthCategory = BabyHealthCategory.KELUHAN
+                                                        presetHealthTitle = "Keluhan / Demam"
+                                                        presetHealthValue = "Perlu pantau"
+                                                        showAddHealthDialog = true
+                                                    },
+                                                    leadingIcon = { Icon(Icons.Filled.Healing, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                                    label = { Text("Keluhan") }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (logs.isEmpty()) {
+                                    item {
+                                        EmptyStateCard(
+                                            title = "Belum ada catatan kesehatan cepat",
+                                            description = "Ketuk tombol cepat di atas untuk mencatat suhu badan, obat, tidur, makan, atau keluhan Alshamira."
+                                        )
+                                    }
+                                } else {
+                                    items(logs, key = { it.id }) { log ->
+                                        val cat = safeEnumValue(log.category, BabyHealthCategory.SUHU)
+                                        SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    StatusPill(
+                                                        label = cat.labelId,
+                                                        icon = healthIcon(cat)
+                                                    )
+                                                    if (!log.valueLabel.isNullOrBlank()) {
+                                                        StatusPill(
+                                                            label = log.valueLabel,
+                                                            containerColor = SoftSageContainer,
+                                                            contentColor = SageSuccess
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(onClick = { viewModel.deleteHealthLog(log.id) }) {
+                                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Hapus catatan")
+                                                }
+                                            }
+                                            Text(log.title, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = formatDateTimeId(log.loggedAtMillis),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (!log.notes.isNullOrBlank()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(log.notes, style = MaterialTheme.typography.bodyMedium)
                                             }
                                         }
                                     }
@@ -452,8 +717,15 @@ fun BabyJournalScreen(
                     onClick = {
                         val days = daysAhead.toLongOrNull() ?: 7L
                         viewModel.addVaccination(
-                            family.id, family.memberUids, babyId,
-                            name, dose, System.currentTimeMillis() + days * 86_400_000L, clinic
+                            familyId = family.id,
+                            memberUids = family.memberUids,
+                            babyId = babyId,
+                            vaccineName = name,
+                            doseLabel = dose,
+                            scheduledAtMillis = System.currentTimeMillis() + days * 86_400_000L,
+                            clinicName = clinic,
+                            context = context,
+                            toneMode = alarmToneMode
                         )
                         showAddVaccineDialog = false
                     },
@@ -500,6 +772,74 @@ fun BabyJournalScreen(
             dismissButton = { TextButton(onClick = { showAddMilestoneDialog = false }) { Text("Batal") } }
         )
     }
+
+    if (showAddHealthDialog) {
+        var category by remember(presetHealthCategory) { mutableStateOf(presetHealthCategory) }
+        var title by remember(presetHealthTitle) { mutableStateOf(presetHealthTitle) }
+        var valueLabel by remember(presetHealthValue) { mutableStateOf(presetHealthValue) }
+        var notes by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddHealthDialog = false },
+            title = { Text("Catatan Kesehatan Alshamira") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(BabyHealthCategory.entries) { c ->
+                            FilterChip(
+                                selected = category == c,
+                                onClick = { category = c },
+                                label = { Text(c.labelId) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Judul (mis. Cek Suhu / Paracetamol)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = valueLabel,
+                        onValueChange = { valueLabel = it },
+                        label = { Text("Nilai / Dosis (mis. 37.9 °C atau 2.5 ml)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Catatan tambahan untuk dokter/suami") }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addHealthLog(
+                            familyId = family.id,
+                            memberUids = family.memberUids,
+                            babyId = babyId,
+                            category = category,
+                            title = title,
+                            valueLabel = valueLabel,
+                            notes = notes
+                        )
+                        showAddHealthDialog = false
+                    },
+                    enabled = title.isNotBlank()
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showAddHealthDialog = false }) { Text("Batal") } }
+        )
+    }
+}
+
+private fun healthIcon(cat: BabyHealthCategory): ImageVector = when (cat) {
+    BabyHealthCategory.SUHU -> Icons.Filled.Thermostat
+    BabyHealthCategory.OBAT -> Icons.Filled.Medication
+    BabyHealthCategory.TIDUR -> Icons.Filled.Bedtime
+    BabyHealthCategory.MAKAN -> Icons.Filled.Restaurant
+    BabyHealthCategory.KELUHAN -> Icons.Filled.Healing
 }
 
 @Composable

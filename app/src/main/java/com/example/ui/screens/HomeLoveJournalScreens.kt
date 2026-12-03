@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,12 +17,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
@@ -31,6 +36,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -59,6 +65,7 @@ import com.example.data.model.LoveMessage
 import com.example.data.model.Recipe
 import com.example.data.model.ShoppingItem
 import com.example.data.model.ShoppingList
+import com.example.data.model.WeeklyMealPlan
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateBox
@@ -68,12 +75,15 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.SageSuccess
 import com.example.ui.viewmodel.MediaHomeJournalViewModel
 
+private val DAY_LABELS = listOf("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
+
 @Composable
 fun MyHomeScreen(
     family: Family,
     listsState: UiState<List<ShoppingList>>,
     itemsState: UiState<List<ShoppingItem>>,
     recipesState: UiState<List<Recipe>>,
+    mealPlansState: UiState<List<WeeklyMealPlan>>,
     viewModel: MediaHomeJournalViewModel,
     onBack: () -> Unit
 ) {
@@ -82,8 +92,10 @@ fun MyHomeScreen(
     var showAddListDialog by remember { mutableStateOf(false) }
     var showAddItemDialog by remember { mutableStateOf(false) }
     var showAddRecipeDialog by remember { mutableStateOf(false) }
+    var editingDayPlan by remember { mutableStateOf<Pair<Int, WeeklyMealPlan?>?>(null) }
 
     val lists = (listsState as? UiState.Success)?.data.orEmpty()
+    val allItems = (itemsState as? UiState.Success)?.data.orEmpty()
     val effectiveListId = selectedListId ?: lists.firstOrNull()?.id
 
     Scaffold(
@@ -91,22 +103,24 @@ fun MyHomeScreen(
         topBar = {
             ModuleTopBar(
                 title = "My Home",
-                subtitle = "Daftar belanja & resep dapur keluarga",
+                subtitle = "Belanja, resep & perencana menu mingguan",
                 onBack = onBack
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (selectedTab == 0) {
-                        if (effectiveListId == null) showAddListDialog = true else showAddItemDialog = true
-                    } else {
-                        showAddRecipeDialog = true
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Tambah")
+            if (selectedTab != 2) {
+                FloatingActionButton(
+                    onClick = {
+                        if (selectedTab == 0) {
+                            if (effectiveListId == null) showAddListDialog = true else showAddItemDialog = true
+                        } else {
+                            showAddRecipeDialog = true
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Tambah")
+                }
             }
         }
     ) { innerPadding ->
@@ -116,81 +130,103 @@ fun MyHomeScreen(
                 .padding(innerPadding)
         ) {
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Daftar Belanja") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Resep Keluarga") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Belanja", maxLines = 1) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Resep", maxLines = 1) })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Menu Minggu", maxLines = 1) })
             }
 
-            if (selectedTab == 0) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            when (selectedTab) {
+                0 -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(lists, key = { it.id }) { list ->
-                            FilterChip(
-                                selected = list.id == effectiveListId,
-                                onClick = { selectedListId = list.id },
-                                label = { Text(list.title) }
-                            )
-                        }
-                    }
-                    TextButton(onClick = { showAddListDialog = true }) {
-                        Text("+ Daftar")
-                    }
-                }
-
-                when (itemsState) {
-                    is UiState.Loading -> LoadingStateBox()
-                    is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(itemsState.message) }
-                    is UiState.Success -> {
-                        val filteredItems = itemsState.data.filter {
-                            effectiveListId == null || it.listId == effectiveListId
-                        }
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (filteredItems.isEmpty()) {
+                            items(lists, key = { it.id }) { list ->
+                                FilterChip(
+                                    selected = list.id == effectiveListId,
+                                    onClick = { selectedListId = list.id },
+                                    label = { Text(list.title) }
+                                )
+                            }
+                        }
+                        TextButton(onClick = { showAddListDialog = true }) {
+                            Text("+ Daftar")
+                        }
+                    }
+
+                    when (itemsState) {
+                        is UiState.Loading -> LoadingStateBox()
+                        is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(itemsState.message) }
+                        is UiState.Success -> {
+                            val filteredItems = itemsState.data.filter {
+                                effectiveListId == null || it.listId == effectiveListId
+                            }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 item {
-                                    EmptyStateCard(
-                                        title = "Daftar belanja masih kosong",
-                                        description = "Buat daftar belanja terlebih dahulu lalu tambahkan barang kebutuhan rumah."
-                                    )
-                                }
-                            } else {
-                                items(filteredItems, key = { it.id }) { item ->
-                                    SoftBlushCard(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = { viewModel.toggleShoppingItem(item) }
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (item.checked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                                contentDescription = null,
-                                                tint = if (item.checked) SageSuccess else MaterialTheme.colorScheme.primary
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.applyShoppingTemplates(
+                                                familyId = family.id,
+                                                memberUids = family.memberUids,
+                                                existingListId = effectiveListId,
+                                                existingItems = allItems
                                             )
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = item.name,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("home_shopping_template_button")
+                                    ) {
+                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Isi Template Belanja Dapur & Alshamira")
+                                    }
+                                }
+                                if (filteredItems.isEmpty()) {
+                                    item {
+                                        EmptyStateCard(
+                                            title = "Daftar belanja masih kosong",
+                                            description = "Ketuk tombol template di atas untuk mengisi daftar belanja bulanan secara instan."
+                                        )
+                                    }
+                                } else {
+                                    items(filteredItems, key = { it.id }) { item ->
+                                        SoftBlushCard(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = { viewModel.toggleShoppingItem(item) }
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = if (item.checked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                    contentDescription = null,
+                                                    tint = if (item.checked) SageSuccess else MaterialTheme.colorScheme.primary
                                                 )
-                                                Text(
-                                                    text = "Jumlah: ${item.quantity}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            IconButton(onClick = { viewModel.deleteShoppingItem(item.id) }) {
-                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Hapus barang")
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
+                                                    )
+                                                    Text(
+                                                        text = "Jumlah: ${item.quantity}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                IconButton(onClick = { viewModel.deleteShoppingItem(item.id) }) {
+                                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Hapus barang")
+                                                }
                                             }
                                         }
                                     }
@@ -199,56 +235,231 @@ fun MyHomeScreen(
                         }
                     }
                 }
-            } else {
-                when (recipesState) {
-                    is UiState.Loading -> LoadingStateBox()
-                    is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(recipesState.message) }
-                    is UiState.Success -> {
-                        val recipes = recipesState.data
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (recipes.isEmpty()) {
+                1 -> {
+                    when (recipesState) {
+                        is UiState.Loading -> LoadingStateBox()
+                        is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(recipesState.message) }
+                        is UiState.Success -> {
+                            val recipes = recipesState.data
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
                                 item {
-                                    EmptyStateCard(
-                                        title = "Belum ada resep tersimpan",
-                                        description = "Simpan resep favorit keluarga dan menu MPASI Alshamira di sini."
-                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.applyRecipeTemplates(
+                                                familyId = family.id,
+                                                memberUids = family.memberUids,
+                                                existingRecipes = recipes
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("home_recipe_template_button")
+                                    ) {
+                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Isi Resep Favorit MPASI & Rumahan")
+                                    }
                                 }
-                            } else {
-                                items(recipes, key = { it.id }) { recipe ->
-                                    SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                                if (recipes.isEmpty()) {
+                                    item {
+                                        EmptyStateCard(
+                                            title = "Belum ada resep tersimpan",
+                                            description = "Ketuk tombol template di atas untuk mengisi resep MPASI Alshamira & masakan keluarga."
+                                        )
+                                    }
+                                } else {
+                                    items(recipes, key = { it.id }) { recipe ->
+                                        SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                StatusPill(label = "${recipe.category} • ${recipe.prepMinutes} mnt")
+                                                Row {
+                                                    IconButton(onClick = {
+                                                        viewModel.sendIngredientsToShopping(
+                                                            familyId = family.id,
+                                                            memberUids = family.memberUids,
+                                                            existingListId = effectiveListId,
+                                                            existingItems = allItems,
+                                                            ingredients = recipe.ingredients
+                                                        )
+                                                    }) {
+                                                        Icon(
+                                                            Icons.Filled.AddShoppingCart,
+                                                            contentDescription = "Kirim bahan ke belanja",
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                    IconButton(onClick = { viewModel.toggleRecipeFavorite(recipe) }) {
+                                                        Icon(
+                                                            imageVector = if (recipe.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                                            contentDescription = "Favorit",
+                                                            tint = MaterialTheme.colorScheme.secondary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(recipe.title, style = MaterialTheme.typography.titleMedium)
+                                            if (recipe.ingredients.isNotEmpty()) {
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    text = "Bahan: ${recipe.ingredients.joinToString(", ")}",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            if (recipe.steps.isNotEmpty()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = "Cara: ${recipe.steps.joinToString(" → ")}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    when (mealPlansState) {
+                        is UiState.Loading -> LoadingStateBox()
+                        is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(mealPlansState.message) }
+                        is UiState.Success -> {
+                            val plansByDay = mealPlansState.data.associateBy { it.dayIndex }
+                            val allWeekIngredients = mealPlansState.data.flatMap { it.ingredients }.distinct()
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    SoftBlushCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.RestaurantMenu, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Perencana Menu 1 Minggu", style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    "Atur menu harian & MPASI Alshamira, lalu kirim bahan langsung ke Daftar Belanja.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.applyWeeklyMealTemplates(
+                                                        familyId = family.id,
+                                                        memberUids = family.memberUids
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("home_meal_template_button")
+                                            ) {
+                                                Text("Template 7 Hari", maxLines = 1)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    viewModel.sendIngredientsToShopping(
+                                                        familyId = family.id,
+                                                        memberUids = family.memberUids,
+                                                        existingListId = effectiveListId,
+                                                        existingItems = allItems,
+                                                        ingredients = allWeekIngredients
+                                                    )
+                                                },
+                                                enabled = allWeekIngredients.isNotEmpty(),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Filled.AddShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Kirim Bahan", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                items(DAY_LABELS.indices.toList()) { dayIdx ->
+                                    val dayLabel = DAY_LABELS[dayIdx]
+                                    val plan = plansByDay[dayIdx]
+                                    SoftBlushCard(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = { editingDayPlan = dayIdx to plan }
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            StatusPill(label = "${recipe.category} • ${recipe.prepMinutes} mnt")
-                                            IconButton(onClick = { viewModel.toggleRecipeFavorite(recipe) }) {
-                                                Icon(
-                                                    imageVector = if (recipe.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                                    contentDescription = "Favorit",
-                                                    tint = MaterialTheme.colorScheme.secondary
-                                                )
+                                            StatusPill(label = dayLabel, icon = Icons.Filled.RestaurantMenu)
+                                            Row {
+                                                if (plan != null && plan.ingredients.isNotEmpty()) {
+                                                    IconButton(onClick = {
+                                                        viewModel.sendIngredientsToShopping(
+                                                            familyId = family.id,
+                                                            memberUids = family.memberUids,
+                                                            existingListId = effectiveListId,
+                                                            existingItems = allItems,
+                                                            ingredients = plan.ingredients
+                                                        )
+                                                    }) {
+                                                        Icon(
+                                                            Icons.Filled.AddShoppingCart,
+                                                            contentDescription = "Kirim bahan hari $dayLabel",
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(onClick = { editingDayPlan = dayIdx to plan }) {
+                                                    Icon(Icons.Filled.Edit, contentDescription = "Ubah menu $dayLabel")
+                                                }
                                             }
                                         }
-                                        Text(recipe.title, style = MaterialTheme.typography.titleMedium)
-                                        if (recipe.ingredients.isNotEmpty()) {
-                                            Spacer(Modifier.height(6.dp))
+                                        if (plan == null) {
                                             Text(
-                                                text = "Bahan: ${recipe.ingredients.joinToString(", ")}",
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
-                                        if (recipe.steps.isNotEmpty()) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = "Cara: ${recipe.steps.joinToString(" → ")}",
+                                                text = "Belum diatur — ketuk untuk pilih menu hari $dayLabel.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        } else {
+                                            if (plan.breakfast.isNotBlank()) {
+                                                Text("Pagi: ${plan.breakfast}", style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            if (plan.lunchMpasi.isNotBlank()) {
+                                                Text(
+                                                    "Siang & MPASI: ${plan.lunchMpasi}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (plan.dinner.isNotBlank()) {
+                                                Text("Malam: ${plan.dinner}", style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            if (plan.ingredients.isNotEmpty()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = "Bahan: ${plan.ingredients.joinToString(", ")}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -258,6 +469,47 @@ fun MyHomeScreen(
                 }
             }
         }
+    }
+
+    editingDayPlan?.let { (dayIdx, existingPlan) ->
+        val dayLabel = DAY_LABELS[dayIdx]
+        var breakfast by remember(dayIdx, existingPlan) { mutableStateOf(existingPlan?.breakfast ?: "") }
+        var lunchMpasi by remember(dayIdx, existingPlan) { mutableStateOf(existingPlan?.lunchMpasi ?: "") }
+        var dinner by remember(dayIdx, existingPlan) { mutableStateOf(existingPlan?.dinner ?: "") }
+        var ingredientsCsv by remember(dayIdx, existingPlan) {
+            mutableStateOf(existingPlan?.ingredients?.joinToString(", ") ?: "")
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingDayPlan = null },
+            title = { Text("Atur Menu Hari $dayLabel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = breakfast, onValueChange = { breakfast = it }, label = { Text("Menu Pagi / Sarapan") }, singleLine = true)
+                    OutlinedTextField(value = lunchMpasi, onValueChange = { lunchMpasi = it }, label = { Text("Siang & MPASI Alshamira") }, singleLine = true)
+                    OutlinedTextField(value = dinner, onValueChange = { dinner = it }, label = { Text("Menu Malam") }, singleLine = true)
+                    OutlinedTextField(value = ingredientsCsv, onValueChange = { ingredientsCsv = it }, label = { Text("Bahan Belanja (pisahkan koma)") })
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.saveMealPlan(
+                        familyId = family.id,
+                        memberUids = family.memberUids,
+                        dayIndex = dayIdx,
+                        dayLabel = dayLabel,
+                        breakfast = breakfast,
+                        lunchMpasi = lunchMpasi,
+                        dinner = dinner,
+                        ingredientsCsv = ingredientsCsv
+                    )
+                    editingDayPlan = null
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingDayPlan = null }) { Text("Batal") }
+            }
+        )
     }
 
     if (showAddListDialog) {
