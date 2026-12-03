@@ -59,6 +59,16 @@ jobs:
             echo "::error::File app/google-services.json tidak ditemukan! Tambahkan secret GOOGLE_SERVICES_JSON di GitHub Repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
+          python3 - << 'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          keys = list(data.keys()) if isinstance(data, dict) else []
+          if "project_info" not in data or "client" not in data:
+              print(f"::error::Isi secret GOOGLE_SERVICES_JSON salah/tidak lengkap! Key yang terbaca hanya: {keys}. Pastikan yang disalin adalah seluruh isi file app/google-services.json dari baris 1 ({{) sampai baris terakhir (}}).")
+              sys.exit(1)
+          print("Verified app/google-services.json has project_info and client.")
+          PY
 
       - name: Prepare .env configuration
         env:
