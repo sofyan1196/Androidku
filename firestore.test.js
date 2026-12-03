@@ -841,5 +841,87 @@ test("Couple presence allows owner-only updates for mood, typing, and Miss You p
   await assertFails(strangerDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`).get());
 });
 
+test("Active members can manage Alshamira time capsules, Story slides, and baby voice memories while strangers are blocked", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertSucceeds(
+    sofyanDb.collection("alshamira_time_capsules").doc("cap_01").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      authorName: "Sofyan Hadi",
+      authorRole: "Ayah",
+      title: "Surat Ulang Tahun ke-5 Alshamira",
+      openingMessage: "Untuk putri kecil Ayah yang solehah...",
+      closingPrayer: "Semoga selalu dalam lindungan Allah SWT.",
+      unlockAtMillis: Date.now() + 86400000,
+      targetAgeLabel: "Usia 5 Tahun",
+      sealMode: "TERSEGEL_KETAT",
+      openedByParents: false,
+      slideCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanDb.collection("alshamira_capsule_slides").doc("slide_01").set({
+      capsuleId: "cap_01",
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      slideIndex: 0,
+      mediaKind: "PHOTO",
+      captionText: "Foto pertama Alshamira tertawa ceria",
+      fileName: "alshamira_laugh.jpg",
+      mimeType: "image/jpeg",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    imaDb.collection("alshamira_time_capsules").doc("cap_01").update({
+      openedByParents: true,
+      openedAtMillis: Date.now(),
+      updatedAt: pastTime(500),
+    })
+  );
+
+  await assertSucceeds(
+    imaDb.collection("baby_voice_memories").doc("voice_01").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      babyId: BABY_ID,
+      recordedByName: "Himmatul Amanah",
+      title: "Tawa Ngakak Pagi Hari",
+      category: "TAWA",
+      durationSec: 12,
+      mimeType: "audio/mp4",
+      favorite: true,
+      recordedAtMillis: Date.now() - 1000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanDb.collection("baby_voice_memories").doc("voice_01").update({
+      favorite: false,
+      updatedAt: pastTime(400),
+    })
+  );
+
+  await assertFails(strangerDb.collection("alshamira_time_capsules").doc("cap_01").get());
+  await assertFails(strangerDb.collection("alshamira_capsule_slides").doc("slide_01").get());
+  await assertFails(strangerDb.collection("baby_voice_memories").doc("voice_01").get());
+});
+
+
 
 

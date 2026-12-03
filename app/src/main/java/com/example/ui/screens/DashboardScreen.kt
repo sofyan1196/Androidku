@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.CloudDone
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalHospital
@@ -96,9 +98,11 @@ import com.example.core.formatDateId
 import com.example.core.formatRupiahCompact
 import com.example.data.local.PendingUploadEntity
 import com.example.data.local.UploadQueueStatus
+import com.example.data.model.AlshamiraTimeCapsule
 import com.example.data.model.BabyGrowth
 import com.example.data.model.BabyProfile
 import com.example.data.model.BabyVaccination
+import com.example.data.model.BabyVoiceMemory
 import com.example.data.model.CoupleChatMessage
 import com.example.data.model.EventCategory
 import com.example.data.model.Family
@@ -115,6 +119,8 @@ import com.example.data.model.VaccineStatus
 import com.example.ui.components.AddSpecialMomentDialog
 import com.example.ui.components.AnimatedEntranceItem
 import com.example.ui.components.AnimatedSpecialCountdownSection
+import com.example.ui.components.CelebrationHaptics
+import com.example.ui.components.DashboardVoiceSoundboardCard
 import com.example.ui.components.PulsingHeartIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SoftBlushCard
@@ -140,6 +146,7 @@ enum class AppRoute(val route: String, val titleId: String) {
     MY_JOURNAL("my_journal", "My Journal"),
     EMERGENCY_CONTACTS("emergency_contacts", "Darurat Medis"),
     ALSHAMIRA_RECAP("alshamira_recap", "Rekap & PDF"),
+    TIME_CAPSULE("time_capsule", "Kapsul Waktu"),
     SETTINGS("settings", "Pengaturan"),
     CLOUD_STORAGE("cloud_storage", "Penyimpanan Cloud")
 }
@@ -176,6 +183,8 @@ fun DashboardScreen(
     vaccinationsState: UiState<List<BabyVaccination>>,
     loveMessagesState: UiState<List<LoveMessage>>,
     coupleChatsState: UiState<List<CoupleChatMessage>> = UiState.Success(emptyList()),
+    timeCapsulesState: UiState<List<AlshamiraTimeCapsule>> = UiState.Success(emptyList()),
+    voiceMemoriesState: UiState<List<BabyVoiceMemory>> = UiState.Success(emptyList()),
     uploadQueue: List<PendingUploadEntity>,
     unreadNotifications: Int,
     isNightMode: Boolean,
@@ -183,6 +192,8 @@ fun DashboardScreen(
     onToggleNightMode: () -> Unit,
     onAddHeroPhoto: (android.net.Uri) -> Unit,
     onAddSpecialMoment: (title: String, targetMillis: Long, withAlarm: Boolean) -> Unit,
+    onResolveVoiceFile: suspend (BabyVoiceMemory) -> File? = { null },
+    onOpenVoiceTab: () -> Unit = {},
     onNavigate: (AppRoute) -> Unit,
     onOpenNotifications: () -> Unit
 ) {
@@ -243,6 +254,7 @@ fun DashboardScreen(
 
     val quickChips = listOf(
         QuickActionChip("Chat Berdua", Icons.AutoMirrored.Filled.Chat, AppRoute.COUPLE_CHAT),
+        QuickActionChip("Kapsul Waktu", Icons.Filled.CardGiftcard, AppRoute.TIME_CAPSULE),
         QuickActionChip("Jadwal", Icons.Filled.CalendarMonth, AppRoute.PLANNER),
         QuickActionChip("Menu Minggu", Icons.Filled.RestaurantMenu, AppRoute.MY_HOME),
         QuickActionChip("Alshamira", Icons.Filled.ChildCare, AppRoute.BABY_JOURNAL),
@@ -257,10 +269,11 @@ fun DashboardScreen(
 
     val shortcuts = listOf(
         HubShortcut(AppRoute.COUPLE_CHAT, "Chat Romantis Berdua", Icons.AutoMirrored.Filled.Chat, "hub_couple_chat"),
+        HubShortcut(AppRoute.TIME_CAPSULE, "Surat Masa Depan", Icons.Filled.CardGiftcard, "hub_time_capsule"),
         HubShortcut(AppRoute.LOVE_CORNER, "Catatan Cinta", Icons.Filled.Favorite, "hub_love_corner"),
         HubShortcut(AppRoute.PLANNER, "Jadwal & Alarm", Icons.Filled.CalendarMonth, "hub_planner"),
         HubShortcut(AppRoute.FINANCE, "Kas & Tabungan", Icons.Filled.AccountBalanceWallet, "hub_finance"),
-        HubShortcut(AppRoute.BABY_JOURNAL, "Tumbuh & Kesehatan", Icons.Filled.ChildCare, "hub_baby"),
+        HubShortcut(AppRoute.BABY_JOURNAL, "Tumbuh, Suara & Vaksin", Icons.Filled.ChildCare, "hub_baby"),
         HubShortcut(AppRoute.EMERGENCY_CONTACTS, "Dokter & IGD Cepat", Icons.Filled.LocalHospital, "hub_emergency"),
         HubShortcut(AppRoute.ALSHAMIRA_RECAP, "Poster & Ekspor PDF", Icons.Filled.PictureAsPdf, "hub_recap"),
         HubShortcut(AppRoute.MEMORIES, "Galeri Keluarga", Icons.Filled.PhotoLibrary, "hub_memories"),
@@ -851,6 +864,77 @@ fun DashboardScreen(
                             text = latestLove?.let { "\"${it.message}\" — ${it.senderName}" }
                                 ?: "Tulis catatan kasih sayang pertama untuk pasangan Anda hari ini.",
                             style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Kotak Suara & Tawa Lucu Alshamira
+            item {
+                AnimatedEntranceItem(index = 5) {
+                    DashboardVoiceSoundboardCard(
+                        familyId = family?.id.orEmpty(),
+                        voiceMemoriesState = voiceMemoriesState,
+                        onResolveVoiceFile = onResolveVoiceFile,
+                        onOpenVoiceTab = onOpenVoiceTab,
+                        onQuickRecordVoice = onOpenVoiceTab
+                    )
+                }
+            }
+
+            // Kapsul Waktu Alshamira Spotlight
+            item {
+                AnimatedEntranceItem(index = 6) {
+                    val capsules = (timeCapsulesState as? UiState.Success)?.data.orEmpty()
+                    val now = System.currentTimeMillis()
+                    val readyCount = capsules.count { it.unlockAtMillis <= now }
+                    SoftBlushCard(
+                        modifier = Modifier.testTag("dashboard_time_capsule_card"),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        onClick = {
+                            CelebrationHaptics.triggerSoftTap(context)
+                            onNavigate(AppRoute.TIME_CAPSULE)
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.CardGiftcard,
+                                    contentDescription = "Kapsul Waktu Alshamira",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Kapsul Waktu Alshamira",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            StatusPill(
+                                label = when {
+                                    readyCount > 0 -> "$readyCount Siap Dibuka!"
+                                    capsules.isNotEmpty() -> "${capsules.size} Tersimpan"
+                                    else -> "Tulis Surat"
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (capsules.isEmpty()) {
+                                "Segel surat, foto, video, suara & dokumen untuk dibuka Alshamira di masa depan. Tersimpan permanen di Cloud."
+                            } else {
+                                val nextCap = capsules.first()
+                                "Terbaru: \"${nextCap.title}\" (${nextCap.targetAgeLabel}) • Ketuk untuk lihat seluruh slide."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )

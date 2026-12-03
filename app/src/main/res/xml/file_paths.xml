@@ -3,6 +3,9 @@
     <cache-path
         name="exports"
         path="exports/" />
+    <cache-path
+        name="capsule_media"
+        path="capsule_media/" />
     <files-path
         name="hero_photos"
         path="hero_photos/" />

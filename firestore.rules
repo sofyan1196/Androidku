@@ -1011,6 +1011,148 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(presenceId) && request.auth.uid == existing().uid && isActiveFamilyMember(existing().familyId);
     }
 
+    // --- 25C. ALSHAMIRA TIME CAPSULES (Future Story Letters & Multimedia Keepsakes) ---
+    function isValidAlshamiraTimeCapsule(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.authorName, 1, 80) &&
+             isValidString(data.authorRole, 1, 50) &&
+             isValidString(data.title, 1, 120) &&
+             isValidString(data.openingMessage, 1, 4000) &&
+             (!('closingPrayer' in data) || data.closingPrayer == null || isValidString(data.closingPrayer, 0, 1000)) &&
+             data.unlockAtMillis is int && data.unlockAtMillis > 0 &&
+             isValidString(data.targetAgeLabel, 1, 60) &&
+             data.sealMode in ['TERSEGEL_KETAT', 'PRATINJAU_ORTU'] &&
+             data.openedByParents is bool &&
+             (!('openedAtMillis' in data) || data.openedAtMillis == null || data.openedAtMillis is int) &&
+             data.slideCount is int && data.slideCount >= 0 && data.slideCount <= 50 &&
+             (!('bgmDriveFileId' in data) || data.bgmDriveFileId == null || isValidString(data.bgmDriveFileId, 1, 200)) &&
+             (!('bgmInlineMediaData' in data) || data.bgmInlineMediaData == null || isValidString(data.bgmInlineMediaData, 0, 320000)) &&
+             (!('bgmMimeType' in data) || data.bgmMimeType == null || isValidString(data.bgmMimeType, 1, 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /alshamira_time_capsules/{capsuleId} {
+      allow get: if isSignedIn() && isValidId(capsuleId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(capsuleId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll([
+                         'familyId', 'createdBy', 'memberUids', 'authorName', 'authorRole',
+                         'title', 'openingMessage', 'unlockAtMillis', 'targetAgeLabel',
+                         'sealMode', 'openedByParents', 'slideCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'familyId', 'createdBy', 'memberUids', 'authorName', 'authorRole',
+                         'title', 'openingMessage', 'closingPrayer', 'unlockAtMillis', 'targetAgeLabel',
+                         'sealMode', 'openedByParents', 'openedAtMillis', 'slideCount',
+                         'bgmDriveFileId', 'bgmInlineMediaData', 'bgmMimeType', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAlshamiraTimeCapsule(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(capsuleId) &&
+                       isValidAlshamiraTimeCapsule(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().authorName == existing().authorName &&
+                       incoming().authorRole == existing().authorRole &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       (
+                         (isCreator(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'openingMessage', 'closingPrayer', 'unlockAtMillis', 'targetAgeLabel', 'sealMode', 'openedByParents', 'openedAtMillis', 'slideCount', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['openedByParents', 'openedAtMillis', 'slideCount', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(capsuleId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 25D. ALSHAMIRA TIME CAPSULE SLIDES (Photos, Videos, Voice, Documents + Captions) ---
+    function isValidTimeCapsuleSlide(data) {
+      return isValidId(data.capsuleId) &&
+             isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             data.slideIndex is int && data.slideIndex >= 0 && data.slideIndex <= 100 &&
+             data.mediaKind in ['TEXT', 'PHOTO', 'VIDEO', 'VOICE', 'DOCUMENT'] &&
+             isValidString(data.captionText, 0, 1500) &&
+             (!('fileName' in data) || data.fileName == null || isValidString(data.fileName, 0, 160)) &&
+             (!('mimeType' in data) || data.mimeType == null || isValidString(data.mimeType, 0, 100)) &&
+             (!('durationSec' in data) || data.durationSec == null || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 600)) &&
+             (!('mediaDriveFileId' in data) || data.mediaDriveFileId == null || isValidString(data.mediaDriveFileId, 1, 200)) &&
+             (!('inlineMediaData' in data) || data.inlineMediaData == null || isValidString(data.inlineMediaData, 0, 350000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /alshamira_capsule_slides/{slideId} {
+      allow get: if isSignedIn() && isValidId(slideId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(slideId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll([
+                         'capsuleId', 'familyId', 'createdBy', 'memberUids', 'slideIndex',
+                         'mediaKind', 'captionText', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'capsuleId', 'familyId', 'createdBy', 'memberUids', 'slideIndex',
+                         'mediaKind', 'captionText', 'fileName', 'mimeType', 'durationSec',
+                         'mediaDriveFileId', 'inlineMediaData', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimeCapsuleSlide(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(slideId) &&
+                       isValidTimeCapsuleSlide(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().capsuleId == existing().capsuleId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['slideIndex', 'captionText', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(slideId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 25E. BABY VOICE MEMORIES (Alshamira Laughs, Babbles & Voice Clips) ---
+    function isValidBabyVoiceMemory(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.babyId) &&
+             isValidString(data.recordedByName, 1, 80) &&
+             isValidString(data.title, 1, 100) &&
+             data.category in ['TAWA', 'OCEH', 'NYANYI', 'CERITA'] &&
+             data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 120 &&
+             data.favorite is bool &&
+             data.recordedAtMillis is int && data.recordedAtMillis > 0 &&
+             (!('mediaDriveFileId' in data) || data.mediaDriveFileId == null || isValidString(data.mediaDriveFileId, 1, 200)) &&
+             (!('inlineMediaData' in data) || data.inlineMediaData == null || isValidString(data.inlineMediaData, 0, 350000)) &&
+             (!('mimeType' in data) || data.mimeType == null || isValidString(data.mimeType, 0, 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_voice_memories/{voiceId} {
+      allow get: if isSignedIn() && isValidId(voiceId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(voiceId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll([
+                         'familyId', 'createdBy', 'memberUids', 'babyId', 'recordedByName',
+                         'title', 'category', 'durationSec', 'favorite', 'recordedAtMillis',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'familyId', 'createdBy', 'memberUids', 'babyId', 'recordedByName',
+                         'title', 'category', 'durationSec', 'mediaDriveFileId', 'inlineMediaData',
+                         'mimeType', 'favorite', 'recordedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBabyVoiceMemory(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(voiceId) &&
+                       isValidBabyVoiceMemory(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().babyId == existing().babyId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'title', 'category', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(voiceId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
     // --- 26. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
     match /drive_secrets/{secretDocId} {
       allow read, write: if false;

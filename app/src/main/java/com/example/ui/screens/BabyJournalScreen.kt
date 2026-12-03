@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -43,8 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,8 +84,12 @@ import com.example.data.model.BabyMilestone
 import com.example.data.model.BabyProfile
 import com.example.data.model.BabyVaccination
 import com.example.data.model.Family
+import com.example.data.model.FamilyMember
 import com.example.data.model.MilestoneCategory
 import com.example.data.model.VaccineStatus
+import com.example.ui.components.BabyVoiceMemoriesTabContent
+import com.example.ui.components.CelebrationHaptics
+import com.example.ui.components.ConfettiCelebrationOverlay
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateBox
@@ -92,22 +99,28 @@ import com.example.ui.components.StatusPill
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
 import com.example.ui.viewmodel.BabyJournalViewModel
+import com.example.ui.viewmodel.TimeCapsuleAndVoiceViewModel
 
 @Composable
 fun BabyJournalScreen(
     family: Family,
+    member: FamilyMember,
     profilesState: UiState<List<BabyProfile>>,
     growthState: UiState<List<BabyGrowth>>,
     vaccinationsState: UiState<List<BabyVaccination>>,
     milestonesState: UiState<List<BabyMilestone>>,
     healthLogsState: UiState<List<BabyHealthLog>>,
     alarmToneMode: AlarmToneMode,
+    initialTab: Int = 0,
     viewModel: BabyJournalViewModel,
+    capsuleVoiceVm: TimeCapsuleAndVoiceViewModel,
     onOpenRecapPdf: () -> Unit = {},
-    onOpenEmergencyContacts: () -> Unit = {}
+    onOpenEmergencyContacts: () -> Unit = {},
+    onOpenTimeCapsule: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+    var confettiTrigger by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showAddGrowthDialog by remember { mutableStateOf(false) }
     var showAddVaccineDialog by remember { mutableStateOf(false) }
@@ -117,44 +130,51 @@ fun BabyJournalScreen(
     var presetHealthTitle by remember { mutableStateOf("") }
     var presetHealthValue by remember { mutableStateOf("") }
 
+    val voiceMemoriesState by capsuleVoiceVm.voiceMemoriesState.collectAsStateWithLifecycle()
+    val isVoiceBusy by capsuleVoiceVm.isBusy.collectAsStateWithLifecycle()
+
     val profile = (profilesState as? UiState.Success)?.data?.firstOrNull()
     val babyId = profile?.id?.ifBlank { "${family.id}_alshamira" } ?: "${family.id}_alshamira"
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            ModuleTopBar(
-                title = "Jurnal Alshamira",
-                subtitle = "Tumbuh kembang, imunisasi & kesehatan cepat"
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    when (selectedTab) {
-                        0 -> showAddGrowthDialog = true
-                        1 -> showAddVaccineDialog = true
-                        2 -> showAddMilestoneDialog = true
-                        else -> {
-                            presetHealthCategory = BabyHealthCategory.SUHU
-                            presetHealthTitle = ""
-                            presetHealthValue = ""
-                            showAddHealthDialog = true
-                        }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                ModuleTopBar(
+                    title = "Jurnal Alshamira",
+                    subtitle = "Tumbuh kembang, suara lucu, kapsul & kesehatan"
+                )
+            },
+            floatingActionButton = {
+                if (selectedTab < 4) {
+                    FloatingActionButton(
+                        onClick = {
+                            CelebrationHaptics.triggerSoftTap(context)
+                            when (selectedTab) {
+                                0 -> showAddGrowthDialog = true
+                                1 -> showAddVaccineDialog = true
+                                2 -> showAddMilestoneDialog = true
+                                else -> {
+                                    presetHealthCategory = BabyHealthCategory.SUHU
+                                    presetHealthTitle = ""
+                                    presetHealthValue = ""
+                                    showAddHealthDialog = true
+                                }
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("baby_add_fab")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Tambah catatan anak")
                     }
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("baby_add_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Tambah catatan anak")
+                }
             }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
             // Alshamira Profile Card with Real Photo
             SoftBlushCard(
                 modifier = Modifier
@@ -201,37 +221,58 @@ fun BabyJournalScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = onOpenRecapPdf,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("baby_open_recap_button")
                 ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Rekap & PDF", maxLines = 1)
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Rekap PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
                     onClick = onOpenEmergencyContacts,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("baby_open_emergency_button")
                 ) {
-                    Icon(Icons.Filled.LocalHospital, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Kontak Darurat", maxLines = 1)
+                    Icon(Icons.Filled.LocalHospital, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Darurat", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = {
+                        CelebrationHaptics.triggerSoftTap(context)
+                        onOpenTimeCapsule()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("baby_open_capsule_button")
+                ) {
+                    Icon(Icons.Filled.CardGiftcard, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Kapsul", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            TabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 12.dp
+            ) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Tumbuh", maxLines = 1) })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Vaksin", maxLines = 1) })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Milestone", maxLines = 1) })
                 Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Kesehatan", maxLines = 1) })
+                Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Suara", maxLines = 1) })
             }
 
             when (selectedTab) {
@@ -346,7 +387,15 @@ fun BabyJournalScreen(
                                         val done = vac.status == VaccineStatus.SELESAI.name
                                         SoftBlushCard(
                                             modifier = Modifier.fillMaxWidth(),
-                                            onClick = { viewModel.toggleVaccination(vac) }
+                                            onClick = {
+                                                if (!done) {
+                                                    CelebrationHaptics.triggerCelebration(context)
+                                                    confettiTrigger += 1
+                                                } else {
+                                                    CelebrationHaptics.triggerSoftTap(context)
+                                                }
+                                                viewModel.toggleVaccination(vac)
+                                            }
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(
@@ -444,7 +493,7 @@ fun BabyJournalScreen(
                         }
                     }
                 }
-                else -> {
+                3 -> {
                     when (healthLogsState) {
                         is UiState.Loading -> LoadingStateBox()
                         is UiState.Error -> Column(Modifier.padding(16.dp)) { ErrorStateCard(healthLogsState.message) }
@@ -589,8 +638,36 @@ fun BabyJournalScreen(
                         }
                     }
                 }
+                else -> {
+                    BabyVoiceMemoriesTabContent(
+                        family = family,
+                        member = member,
+                        babyId = babyId,
+                        voiceMemoriesState = voiceMemoriesState,
+                        isBusy = isVoiceBusy,
+                        onResolveVoiceFile = { voice -> capsuleVoiceVm.resolveVoiceMemoryFile(context, family.id, voice) },
+                        onSaveVoiceMemory = { file, dur, title, cat, fav, onSaved ->
+                            capsuleVoiceVm.saveBabyVoiceMemory(
+                                family = family,
+                                member = member,
+                                babyId = babyId,
+                                audioFile = file,
+                                durationSec = dur,
+                                title = title,
+                                category = cat,
+                                favorite = fav,
+                                onSuccess = onSaved
+                            )
+                        },
+                        onToggleFavorite = { voice -> capsuleVoiceVm.toggleVoiceFavorite(voice) },
+                        onDeleteVoiceMemory = { voice -> capsuleVoiceVm.deleteVoiceMemory(voice) },
+                        onCelebrationBurst = { confettiTrigger += 1 }
+                    )
+                }
             }
         }
+        }
+        ConfettiCelebrationOverlay(trigger = confettiTrigger)
     }
 
     if (showProfileDialog) {
@@ -764,6 +841,8 @@ fun BabyJournalScreen(
                 Button(
                     onClick = {
                         viewModel.addMilestone(family.id, family.memberUids, babyId, title, cat, story)
+                        CelebrationHaptics.triggerCelebration(context)
+                        confettiTrigger += 1
                         showAddMilestoneDialog = false
                     },
                     enabled = title.isNotBlank()

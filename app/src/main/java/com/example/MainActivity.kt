@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,6 +82,7 @@ import com.example.data.repository.AuthFamilyRepository
 import com.example.data.repository.BabyJournalRepository
 import com.example.data.repository.MediaHomeJournalRepository
 import com.example.data.repository.PlannerFinanceRepository
+import com.example.data.repository.TimeCapsuleAndVoiceRepository
 import com.example.notifications.FamilyAlarmManager
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateBox
@@ -102,11 +104,13 @@ import com.example.ui.screens.NotificationsDialog
 import com.example.ui.screens.PlannerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashDedicationScreen
+import com.example.ui.screens.TimeCapsuleScreen
 import com.example.ui.theme.OurLittleHomeTheme
 import com.example.ui.viewmodel.BabyJournalViewModel
 import com.example.ui.viewmodel.FamilyShellViewModel
 import com.example.ui.viewmodel.MediaHomeJournalViewModel
 import com.example.ui.viewmodel.PlannerFinanceViewModel
+import com.example.ui.viewmodel.TimeCapsuleAndVoiceViewModel
 import com.example.widget.FamilyHomeWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -351,6 +355,21 @@ private fun MainFamilyNavigationHost(
         }
     )
 
+    val capsuleVoiceVm: TimeCapsuleAndVoiceViewModel = viewModel(
+        key = "capsule_voice_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirestoreProvider.getDatabase(app)
+                TimeCapsuleAndVoiceViewModel(
+                    repository = TimeCapsuleAndVoiceRepository(db),
+                    driveBackend = DriveBackendClient(),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
     val eventsState by plannerFinanceVm.eventsState.collectAsStateWithLifecycle()
     val tasksState by plannerFinanceVm.tasksState.collectAsStateWithLifecycle()
     val transactionsState by plannerFinanceVm.transactionsState.collectAsStateWithLifecycle()
@@ -363,6 +382,13 @@ private fun MainFamilyNavigationHost(
     val milestonesState by babyJournalVm.milestonesState.collectAsStateWithLifecycle()
     val healthLogsState by babyJournalVm.healthLogsState.collectAsStateWithLifecycle()
     val emergencyContactsState by babyJournalVm.emergencyContactsState.collectAsStateWithLifecycle()
+
+    val timeCapsulesState by capsuleVoiceVm.timeCapsulesState.collectAsStateWithLifecycle()
+    val capsuleSlidesState by capsuleVoiceVm.capsuleSlidesState.collectAsStateWithLifecycle()
+    val voiceMemoriesState by capsuleVoiceVm.voiceMemoriesState.collectAsStateWithLifecycle()
+    val capsuleBusy by capsuleVoiceVm.isBusy.collectAsStateWithLifecycle()
+    val capsuleProgress by capsuleVoiceVm.progressLabel.collectAsStateWithLifecycle()
+    val capsuleMsg by capsuleVoiceVm.message.collectAsStateWithLifecycle()
 
     val albumsState by mediaHomeVm.albumsState.collectAsStateWithLifecycle()
     val mediaState by mediaHomeVm.mediaState.collectAsStateWithLifecycle()
@@ -400,6 +426,11 @@ private fun MainFamilyNavigationHost(
     LaunchedEffect(mediaMsg) {
         mediaMsg?.let { snackbarHostState.showSnackbar(it); mediaHomeVm.clearMessage() }
     }
+    LaunchedEffect(capsuleMsg) {
+        capsuleMsg?.let { snackbarHostState.showSnackbar(it); capsuleVoiceVm.clearMessage() }
+    }
+
+    var babyJournalInitialTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(mealPlansState, loveMessagesState) {
         val plans = (mealPlansState as? UiState.Success)?.data ?: emptyList()
@@ -457,7 +488,10 @@ private fun MainFamilyNavigationHost(
                         )
                         NavigationBarItem(
                             selected = selected,
-                            onClick = { navigateTo(tab.route) },
+                            onClick = {
+                                if (tab.route == AppRoute.BABY_JOURNAL) babyJournalInitialTab = 0
+                                navigateTo(tab.route)
+                            },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -498,6 +532,8 @@ private fun MainFamilyNavigationHost(
                     vaccinationsState = vaccinationsState,
                     loveMessagesState = loveMessagesState,
                     coupleChatsState = coupleChatsState,
+                    timeCapsulesState = timeCapsulesState,
+                    voiceMemoriesState = voiceMemoriesState,
                     uploadQueue = uploadQueue,
                     unreadNotifications = unreadNotifs,
                     isNightMode = isNightMode,
@@ -537,7 +573,17 @@ private fun MainFamilyNavigationHost(
                             toneMode = preferences.alarmToneMode
                         )
                     },
-                    onNavigate = navigateTo,
+                    onResolveVoiceFile = { voice ->
+                        capsuleVoiceVm.resolveVoiceMemoryFile(context, family.id, voice)
+                    },
+                    onOpenVoiceTab = {
+                        babyJournalInitialTab = 4
+                        navigateTo(AppRoute.BABY_JOURNAL)
+                    },
+                    onNavigate = { target ->
+                        if (target == AppRoute.BABY_JOURNAL) babyJournalInitialTab = 0
+                        navigateTo(target)
+                    },
                     onOpenNotifications = { showNotifications = true }
                 )
             }
@@ -563,15 +609,19 @@ private fun MainFamilyNavigationHost(
             composable(AppRoute.BABY_JOURNAL.route) {
                 BabyJournalScreen(
                     family = family,
+                    member = member,
                     profilesState = babyProfilesState,
                     growthState = growthState,
                     vaccinationsState = vaccinationsState,
                     milestonesState = milestonesState,
                     healthLogsState = healthLogsState,
                     alarmToneMode = preferences.alarmToneMode,
+                    initialTab = babyJournalInitialTab,
                     viewModel = babyJournalVm,
+                    capsuleVoiceVm = capsuleVoiceVm,
                     onOpenRecapPdf = { navigateTo(AppRoute.ALSHAMIRA_RECAP) },
-                    onOpenEmergencyContacts = { navigateTo(AppRoute.EMERGENCY_CONTACTS) }
+                    onOpenEmergencyContacts = { navigateTo(AppRoute.EMERGENCY_CONTACTS) },
+                    onOpenTimeCapsule = { navigateTo(AppRoute.TIME_CAPSULE) }
                 )
             }
             composable(AppRoute.MEMORIES.route) {
@@ -714,6 +764,19 @@ private fun MainFamilyNavigationHost(
                     milestonesState = milestonesState,
                     healthLogsState = healthLogsState,
                     loveMessagesState = loveMessagesState,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(AppRoute.TIME_CAPSULE.route) {
+                TimeCapsuleScreen(
+                    family = family,
+                    member = member,
+                    capsulesState = timeCapsulesState,
+                    slidesState = capsuleSlidesState,
+                    isBusy = capsuleBusy,
+                    progressLabel = capsuleProgress,
+                    viewModel = capsuleVoiceVm,
+                    onOpenCloudStorage = { navigateTo(AppRoute.CLOUD_STORAGE) },
                     onBack = { navController.popBackStack() }
                 )
             }
