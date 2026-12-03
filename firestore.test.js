@@ -771,6 +771,74 @@ test("Couple chat allows husband and wife to chat, reply, react, mark read, pin,
   await assertFails(
     strangerDb.collection("couple_chats").where("memberUids", "array-contains", STRANGER_UID).get()
   );
+
+  // Date invite creation and partner RSVP update
+  await assertSucceeds(
+    sofyanDb.collection("couple_chats").doc("chat_date_01").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Sofyan Hadi",
+      senderRoleLabel: "Suami",
+      message: "Malam ini ngopi berdua sebentar yuk ☕",
+      messageType: "DATE_INVITE",
+      sentAtMillis: Date.now(),
+      readByPartner: false,
+      pinned: false,
+      inviteTitle: "Ngopi Berdua ☕",
+      inviteSchedule: "Malam ini jam 20.00",
+      inviteStatus: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("couple_chats").doc("chat_date_01").update({
+      readByPartner: true,
+      inviteStatus: "ACCEPTED",
+      inviteRespondedBy: "Himmatul Amanah",
+      updatedAt: pastTime(500),
+    })
+  );
+});
+
+test("Couple presence allows owner-only updates for mood, typing, and Miss You pulse while readable by partner", async () => {
+  await seedActiveFamily();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const ts = serverTimestamp();
+
+  const sofyanPresenceRef = sofyanDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`);
+  await assertSucceeds(
+    sofyanPresenceRef.set({
+      familyId: FAMILY_ID,
+      uid: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      displayName: "Sofyan Hadi",
+      moodEmoji: "🥰",
+      moodLabel: "Kangen Kamu",
+      typingUpdatedAtMillis: Date.now(),
+      missYouPulseAtMillis: Date.now(),
+      missYouSenderName: "Sofyan Hadi",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(imaDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`).get());
+  await assertSucceeds(
+    imaDb.collection("couple_presence").where("memberUids", "array-contains", IMA_UID).get()
+  );
+
+  await assertFails(
+    imaDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`).update({
+      moodLabel: "Spoofed",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  await assertFails(strangerDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`).get());
 });
 
 

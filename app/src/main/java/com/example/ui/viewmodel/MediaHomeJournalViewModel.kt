@@ -1,8 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,10 +18,13 @@ import com.example.data.local.UploadQueueStatus
 import com.example.data.model.AppNotification
 import com.example.data.model.ChatMessageType
 import com.example.data.model.CoupleChatMessage
+import com.example.data.model.CouplePresence
 import com.example.data.model.DataVisibility
 import com.example.data.model.DriveFolderKey
+import com.example.data.model.Family
 import com.example.data.model.FamilyAlbum
 import com.example.data.model.FamilyMedia
+import com.example.data.model.FamilyMember
 import com.example.data.model.JournalEntry
 import com.example.data.model.LoveMessage
 import com.example.data.model.MediaType
@@ -29,6 +35,7 @@ import com.example.data.model.WeeklyMealPlan
 import com.example.data.remote.DriveBackendClient
 import com.example.data.repository.MediaHomeJournalRepository
 import com.example.worker.MediaUploadWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +44,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 class MediaHomeJournalViewModel(
@@ -120,6 +130,15 @@ class MediaHomeJournalViewModel(
             .catch { error ->
                 val root = extractFirestoreRootError(error)
                 emit(UiState.Error(friendlyIndonesianError(root, "Gagal memuat Chat Berdua")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val couplePresenceState: StateFlow<UiState<List<CouplePresence>>> =
+        repository.observeCouplePresence(currentUserId)
+            .map<List<CouplePresence>, UiState<List<CouplePresence>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                emit(UiState.Error(friendlyIndonesianError(root, "Gagal memuat status pasangan")))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -455,6 +474,372 @@ class MediaHomeJournalViewModel(
             } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pesan.")
             }
+        }
+    }
+
+    fun sendCouplePhoto(
+        context: Context,
+        uri: Uri,
+        family: Family,
+        member: FamilyMember,
+        roleLabel: String,
+        caption: String,
+        replyTo: CoupleChatMessage? = null
+    ) {
+        viewModelScope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                prepareCompressedChatImage(context, uri)
+            }
+            if (prepared == null) {
+                _message.value = "Foto tidak dapat diproses. Coba pilih foto lain."
+                return@launch
+            }
+            val (uploadBytes, previewBase64) = prepared
+            var driveFileId: String? = null
+            if (family.driveConnected && driveBackend.isConfigured()) {
+                val fileName = "chat_${System.currentTimeMillis()}.jpg"
+                val driveFolderId = family.driveFolderIds?.get("keluarga")
+                val uploadRes = withContext(Dispatchers.IO) {
+                    driveBackend.uploadMedia(
+                        familyId = family.id,
+                        folderKey = "keluarga",
+                        driveFolderId = driveFolderId,
+                        caption = caption.ifBlank { "Foto Chat Berdua" },
+                        fileName = fileName,
+                        mimeType = "image/jpeg",
+                        contentLength = uploadBytes.size.toLong(),
+                        openStream = { uploadBytes.inputStream() },
+                        onProgress = {}
+                    )
+                }
+                driveFileId = uploadRes.getOrNull()?.driveFileId
+            }
+
+            val cleanCaption = caption.trim().ifBlank { "Mengirim foto kenangan 📷💕" }
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = family.id,
+                    createdBy = currentUserId,
+                    memberUids = family.memberUids,
+                    senderName = member.displayName,
+                    senderRoleLabel = roleLabel,
+                    message = cleanCaption,
+                    messageType = ChatMessageType.PHOTO.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L),
+                    replyToId = replyTo?.id,
+                    replyToSender = replyTo?.senderName,
+                    replyToPreview = replyTo?.message,
+                    mediaDriveFileId = driveFileId,
+                    mediaMimeType = "image/jpeg",
+                    inlineMediaData = previewBase64
+                )
+            )
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "${member.displayName} mengirim foto 📷",
+                    body = cleanCaption.take(80),
+                    moduleKey = "couple_chat"
+                )
+            } else {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim foto.")
+            }
+        }
+    }
+
+    fun sendCoupleVoiceNote(
+        audioFile: File,
+        durationSec: Int,
+        family: Family,
+        member: FamilyMember,
+        roleLabel: String,
+        replyTo: CoupleChatMessage? = null
+    ) {
+        viewModelScope.launch {
+            val rawBytes = withContext(Dispatchers.IO) {
+                runCatching { audioFile.readBytes() }.getOrNull()
+            }
+            if (rawBytes == null || rawBytes.isEmpty()) {
+                _message.value = "Rekaman suara kosong atau gagal dibaca."
+                return@launch
+            }
+
+            var driveFileId: String? = null
+            if (family.driveConnected && driveBackend.isConfigured()) {
+                val driveFolderId = family.driveFolderIds?.get("keluarga")
+                val uploadRes = withContext(Dispatchers.IO) {
+                    driveBackend.uploadMedia(
+                        familyId = family.id,
+                        folderKey = "keluarga",
+                        driveFolderId = driveFolderId,
+                        caption = "Pesan suara Chat Berdua",
+                        fileName = "voice_${System.currentTimeMillis()}.m4a",
+                        mimeType = "audio/mp4",
+                        contentLength = rawBytes.size.toLong(),
+                        openStream = { rawBytes.inputStream() },
+                        onProgress = {}
+                    )
+                }
+                driveFileId = uploadRes.getOrNull()?.driveFileId
+            }
+
+            val inlineBase64 = if (rawBytes.size <= 225_000) {
+                Base64.encodeToString(rawBytes, Base64.NO_WRAP).take(315_000)
+            } else null
+
+            if (driveFileId == null && inlineBase64 == null) {
+                _message.value = "Rekaman suara terlalu panjang untuk mode tanpa Drive. Coba rekam maksimal 35 detik."
+                audioFile.delete()
+                return@launch
+            }
+
+            val safeDuration = durationSec.coerceIn(1, 180)
+            val mins = safeDuration / 60
+            val secs = safeDuration % 60
+            val durationText = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+            val label = "Pesan suara ($durationText) 🎙️💕"
+
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = family.id,
+                    createdBy = currentUserId,
+                    memberUids = family.memberUids,
+                    senderName = member.displayName,
+                    senderRoleLabel = roleLabel,
+                    message = label,
+                    messageType = ChatMessageType.VOICE.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L),
+                    replyToId = replyTo?.id,
+                    replyToSender = replyTo?.senderName,
+                    replyToPreview = replyTo?.message,
+                    mediaDriveFileId = driveFileId,
+                    mediaMimeType = "audio/mp4",
+                    mediaDurationSec = safeDuration,
+                    inlineMediaData = inlineBase64
+                )
+            )
+            audioFile.delete()
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "${member.displayName} mengirim pesan suara 🎙️",
+                    body = "Durasi $durationText — ketuk untuk mendengarkan.",
+                    moduleKey = "couple_chat"
+                )
+            } else {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pesan suara.")
+            }
+        }
+    }
+
+    suspend fun resolveCoupleChatMediaFile(
+        context: Context,
+        familyId: String,
+        chat: CoupleChatMessage,
+        ext: String
+    ): File? = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "couple_chat_media").apply { mkdirs() }
+        val target = File(cacheDir, "${chat.id}.$ext")
+        if (target.exists() && target.length() > 0L) return@withContext target
+
+        val driveId = chat.mediaDriveFileId
+        if (!driveId.isNullOrBlank() && driveBackend.isConfigured()) {
+            val dl = driveBackend.downloadMediaToCache(target, familyId, driveId)
+            if (dl.isSuccess && target.exists() && target.length() > 0L) {
+                return@withContext target
+            }
+        }
+
+        val inline = chat.inlineMediaData
+        if (!inline.isNullOrBlank()) {
+            runCatching {
+                val decoded = Base64.decode(inline, Base64.DEFAULT)
+                target.writeBytes(decoded)
+                if (target.length() > 0L) return@withContext target
+            }
+        }
+        null
+    }
+
+    fun sendDateInvite(
+        family: Family,
+        member: FamilyMember,
+        roleLabel: String,
+        inviteTitle: String,
+        inviteSchedule: String,
+        note: String
+    ) {
+        viewModelScope.launch {
+            val cleanTitle = inviteTitle.trim().take(120)
+            val cleanSchedule = inviteSchedule.trim().take(120)
+            val cleanMsg = note.trim().ifBlank { "Yuk luangkan waktu berdua: $cleanTitle 💕" }
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = family.id,
+                    createdBy = currentUserId,
+                    memberUids = family.memberUids,
+                    senderName = member.displayName,
+                    senderRoleLabel = roleLabel,
+                    message = cleanMsg,
+                    messageType = ChatMessageType.DATE_INVITE.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L),
+                    inviteTitle = cleanTitle,
+                    inviteSchedule = cleanSchedule,
+                    inviteStatus = "PENDING"
+                )
+            )
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "Ajakan Kencan dari ${member.displayName} 💌",
+                    body = "$cleanTitle • $cleanSchedule",
+                    moduleKey = "couple_chat"
+                )
+            } else {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim ajakan kencan.")
+            }
+        }
+    }
+
+    fun respondDateInvite(
+        chatId: String,
+        accept: Boolean,
+        responderName: String
+    ) {
+        viewModelScope.launch {
+            val status = if (accept) "ACCEPTED" else "RESCHEDULE"
+            val res = repository.respondCoupleDateInvite(chatId, status, responderName)
+            if (res.isFailure) {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal merespons ajakan kencan.")
+            }
+        }
+    }
+
+    fun sendDailyQuestion(
+        family: Family,
+        member: FamilyMember,
+        roleLabel: String,
+        question: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = family.id,
+                    createdBy = currentUserId,
+                    memberUids = family.memberUids,
+                    senderName = member.displayName,
+                    senderRoleLabel = roleLabel,
+                    message = question.trim(),
+                    messageType = ChatMessageType.DAILY_QUESTION.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L)
+                )
+            )
+            if (res.isFailure) {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pertanyaan harian.")
+            }
+        }
+    }
+
+    fun updateMyMood(
+        family: Family,
+        member: FamilyMember,
+        moodEmoji: String,
+        moodLabel: String
+    ) {
+        viewModelScope.launch {
+            repository.upsertCouplePresence(
+                familyId = family.id,
+                memberUids = family.memberUids,
+                displayName = member.displayName,
+                moodEmoji = moodEmoji,
+                moodLabel = moodLabel
+            )
+        }
+    }
+
+    fun notifyTyping(family: Family, member: FamilyMember, active: Boolean) {
+        viewModelScope.launch {
+            repository.upsertCouplePresence(
+                familyId = family.id,
+                memberUids = family.memberUids,
+                displayName = member.displayName,
+                typingUpdatedAtMillis = if (active) System.currentTimeMillis() else 0L
+            )
+        }
+    }
+
+    fun sendMissYouPulse(family: Family, member: FamilyMember) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val res = repository.upsertCouplePresence(
+                familyId = family.id,
+                memberUids = family.memberUids,
+                displayName = member.displayName,
+                missYouPulseAtMillis = now,
+                missYouSenderName = member.displayName
+            )
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "${member.displayName} mengirim rindu 💕",
+                    body = "Ketuk untuk balas peluk hangat di Chat Berdua!",
+                    moduleKey = "couple_chat"
+                )
+            }
+        }
+    }
+
+    private fun prepareCompressedChatImage(context: Context, uri: Uri): Pair<ByteArray, String>? {
+        return try {
+            val resolver = context.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / sample > 1280) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return null
+
+            val uploadBaos = ByteArrayOutputStream()
+            decoded.compress(Bitmap.CompressFormat.JPEG, 82, uploadBaos)
+            val uploadBytes = uploadBaos.toByteArray()
+
+            // Create compact inline preview (<= ~150KB) so chat works seamlessly even without Drive
+            val previewWidth = 640
+            val previewBitmap = if (decoded.width > previewWidth && decoded.width > 0) {
+                val ratio = previewWidth.toFloat() / decoded.width.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    previewWidth,
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+            var quality = 74
+            var previewBytes: ByteArray
+            do {
+                val pBaos = ByteArrayOutputStream()
+                previewBitmap.compress(Bitmap.CompressFormat.JPEG, quality, pBaos)
+                previewBytes = pBaos.toByteArray()
+                quality -= 12
+            } while (previewBytes.size > 180_000 && quality >= 30)
+
+            if (previewBitmap !== decoded) previewBitmap.recycle()
+            decoded.recycle()
+
+            val base64Preview = Base64.encodeToString(previewBytes, Base64.NO_WRAP).take(315_000)
+            uploadBytes to base64Preview
+        } catch (_: Exception) {
+            null
         }
     }
 

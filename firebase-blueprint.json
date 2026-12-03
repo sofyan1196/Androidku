@@ -434,7 +434,7 @@
     },
     "CoupleChatMessage": {
       "title": "CoupleChatMessage",
-      "description": "Private husband-and-wife romantic WhatsApp-style chat message.",
+      "description": "Private husband-and-wife romantic WhatsApp-style chat message with voice, photo, date invites, and daily prompts.",
       "type": "object",
       "properties": {
         "familyId": { "type": "string" },
@@ -443,7 +443,7 @@
         "senderName": { "type": "string" },
         "senderRoleLabel": { "type": "string" },
         "message": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["TEXT", "LOVE_NOTE"] },
+        "messageType": { "type": "string", "enum": ["TEXT", "LOVE_NOTE", "PHOTO", "VOICE", "DATE_INVITE", "DAILY_QUESTION"] },
         "sentAtMillis": { "type": "integer" },
         "readByPartner": { "type": "boolean" },
         "pinned": { "type": "boolean" },
@@ -451,10 +451,37 @@
         "replyToId": { "type": "string" },
         "replyToSender": { "type": "string" },
         "replyToPreview": { "type": "string" },
+        "mediaDriveFileId": { "type": "string" },
+        "mediaMimeType": { "type": "string" },
+        "mediaDurationSec": { "type": "integer" },
+        "inlineMediaData": { "type": "string" },
+        "inviteTitle": { "type": "string" },
+        "inviteSchedule": { "type": "string" },
+        "inviteStatus": { "type": "string", "enum": ["PENDING", "ACCEPTED", "RESCHEDULE"] },
+        "inviteRespondedBy": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["familyId", "createdBy", "memberUids", "senderName", "senderRoleLabel", "message", "messageType", "sentAtMillis", "readByPartner", "pinned", "createdAt", "updatedAt"]
+    },
+    "CouplePresence": {
+      "title": "CouplePresence",
+      "description": "Real-time husband-and-wife mood status, typing indicator, and Miss You heartbeat pulse.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "uid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "displayName": { "type": "string" },
+        "moodEmoji": { "type": "string" },
+        "moodLabel": { "type": "string" },
+        "typingUpdatedAtMillis": { "type": "integer" },
+        "missYouPulseAtMillis": { "type": "integer" },
+        "missYouSenderName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "uid", "memberUids", "displayName", "moodEmoji", "moodLabel", "typingUpdatedAtMillis", "missYouPulseAtMillis", "createdAt", "updatedAt"]
     },
     "AppNotification": {
       "title": "AppNotification",
@@ -499,6 +526,7 @@
     "/journal_entries/{entryId}": { "schema": { "$ref": "#/entities/JournalEntry" }, "description": "Personal and shared journal entries" },
     "/love_messages/{messageId}": { "schema": { "$ref": "#/entities/LoveMessage" }, "description": "Couple love notes" },
     "/couple_chats/{chatId}": { "schema": { "$ref": "#/entities/CoupleChatMessage" }, "description": "Private husband-and-wife romantic chat messages" },
+    "/couple_presence/{presenceId}": { "schema": { "$ref": "#/entities/CouplePresence" }, "description": "Real-time partner mood, typing, and Miss You pulse" },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "In-app notifications" }
   }
 }

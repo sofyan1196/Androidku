@@ -373,6 +373,7 @@ private fun MainFamilyNavigationHost(
     val journalState by mediaHomeVm.journalState.collectAsStateWithLifecycle()
     val loveMessagesState by mediaHomeVm.loveMessagesState.collectAsStateWithLifecycle()
     val coupleChatsState by mediaHomeVm.coupleChatsState.collectAsStateWithLifecycle()
+    val couplePresenceState by mediaHomeVm.couplePresenceState.collectAsStateWithLifecycle()
     val notificationsState by mediaHomeVm.notificationsState.collectAsStateWithLifecycle()
 
     val familyMembers by shellViewModel.familyMembers.collectAsStateWithLifecycle()
@@ -600,6 +601,7 @@ private fun MainFamilyNavigationHost(
                     member = member,
                     familyMembers = familyMembers,
                     coupleChatsState = coupleChatsState,
+                    couplePresenceState = couplePresenceState,
                     viewModel = mediaHomeVm,
                     onOpenLoveCorner = { navigateTo(AppRoute.LOVE_CORNER) },
                     onBack = { navController.popBackStack() }

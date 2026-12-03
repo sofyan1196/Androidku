@@ -784,6 +784,43 @@ fun DashboardScreen(
                 }
             }
 
+            if (member.isAdmin && family != null && family.memberUids.size < 2) {
+                item {
+                    AnimatedEntranceItem(index = 5) {
+                        SoftBlushCard(
+                            modifier = Modifier.testTag("dashboard_invite_partner_card"),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            onClick = { onNavigate(AppRoute.SETTINGS) }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Ajak Istri Bergabung 💕",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Ketuk untuk buat kode undangan & kirim langsung ke WhatsApp Himmatul.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(
+                                    label = "Undang",
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Latest Love Corner spotlight with pulsing heart
             item {
                 AnimatedEntranceItem(index = 5) {

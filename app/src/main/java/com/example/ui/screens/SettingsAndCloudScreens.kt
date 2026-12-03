@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
@@ -69,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.UiState
@@ -581,22 +588,134 @@ fun SettingsScreen(
                 }
             }
 
-            if (member.isAdmin && adminInvites.isNotEmpty()) {
+            val activeInvites = adminInvites.filter { it.active }
+            if (member.isAdmin && activeInvites.isEmpty() && familyMembers.size < 2) {
                 item {
-                    SectionHeader(title = "Kode Undangan Aktif")
-                }
-                items(adminInvites.filter { it.active }, key = { it.id }) { inv ->
-                    SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                    SoftBlushCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                imageVector = Icons.Filled.GroupAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
                             Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("Kode: ${inv.code}", style = MaterialTheme.typography.titleSmall)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Undang Istri Bergabung 💕", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "Bagikan kode ini ke Himmatul untuk bergabung sebagai Anggota Keluarga.",
+                                    text = "Buat kode unik lalu kirim ke WhatsApp Himmatul agar bisa chat berdua & sinkron data keluarga.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = { shellViewModel.createInviteCode() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_create_invite_button")
+                        ) {
+                            Icon(Icons.Filled.GroupAdd, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Buat Kode Undangan Istri")
+                        }
+                    }
+                }
+            }
+
+            if (member.isAdmin && activeInvites.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Kode Undangan Aktif")
+                }
+                items(activeInvites, key = { it.id }) { inv ->
+                    var copiedJustNow by remember(inv.code) { mutableStateOf(false) }
+                    SoftBlushCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.GroupAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Kode: ${inv.code}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Minta Himmatul login Google di aplikasinya → pilih \"Gabung dengan Kode\" → masukkan kode di atas.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Kode Undangan Our Little Home", inv.code))
+                                    copiedJustNow = true
+                                    Toast.makeText(context, "Kode ${inv.code} disalin", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("copy_invite_code_${inv.code}")
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Salin Kode", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (copiedJustNow) "Tersalin ✓" else "Salin Kode")
+                            }
+                            Button(
+                                onClick = {
+                                    val shareText = buildString {
+                                        append("Sayang, ayo gabung ke aplikasi rumah tangga kita \"Our Little Home\" 💕\n\n")
+                                        append("1. Login pakai akun Google kamu di aplikasi.\n")
+                                        append("2. Pilih \"Gabung dengan Kode Undangan\".\n")
+                                        append("3. Masukkan kode ini: ${inv.code}\n\n")
+                                        append("Ditunggu di Chat Berdua ya! ❤️")
+                                    }
+                                    val waIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                        setPackage("com.whatsapp")
+                                    }
+                                    val launchedWa = runCatching {
+                                        context.startActivity(waIntent)
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!launchedWa) {
+                                        val fallbackIntent = Intent.createChooser(
+                                            Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            },
+                                            "Bagikan Kode Undangan"
+                                        )
+                                        context.startActivity(fallbackIntent)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("share_invite_whatsapp_${inv.code}")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Bagikan ke WhatsApp", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Bagikan WA")
                             }
                         }
                     }

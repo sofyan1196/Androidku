@@ -11,12 +11,14 @@ import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
 import okio.BufferedSink
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.io.File
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
@@ -175,6 +177,42 @@ class DriveBackendClient {
             if (res.isSuccessful && res.body() != null) res.body()!!
             else throw IllegalStateException("Aktivasi keluarga di backend gagal (HTTP ${res.code()}).")
         }
+
+    suspend fun downloadMediaToCache(
+        cacheFile: File,
+        familyId: String,
+        driveFileId: String
+    ): Result<File> = runBackendCall {
+        if (cacheFile.exists() && cacheFile.length() > 0L) return@runBackendCall cacheFile
+        val base = normalizedBaseUrl()
+            ?: throw IllegalStateException("URL backend Drive belum dikonfigurasi.")
+        val url = "${base}drive/media/$driveFileId?familyId=$familyId"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", requireBearerToken())
+            .get()
+            .build()
+        cacheFile.parentFile?.mkdirs()
+        val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+        okHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gagal mengunduh media chat (HTTP ${response.code}).")
+            }
+            val body = response.body ?: throw IllegalStateException("Media kosong.")
+            body.byteStream().use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+        if (tempFile.exists() && tempFile.length() > 0L) {
+            tempFile.renameTo(cacheFile)
+            cacheFile
+        } else {
+            tempFile.delete()
+            throw IllegalStateException("Media chat gagal disimpan ke cache lokal.")
+        }
+    }
 
     private suspend inline fun <T> runBackendCall(block: () -> T): Result<T> {
         return try {

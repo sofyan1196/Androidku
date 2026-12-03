@@ -6,6 +6,7 @@ import com.example.core.handleFirestoreError
 import com.example.data.model.AppNotification
 import com.example.data.model.ChatMessageType
 import com.example.data.model.CoupleChatMessage
+import com.example.data.model.CouplePresence
 import com.example.data.model.DataVisibility
 import com.example.data.model.FamilyAlbum
 import com.example.data.model.FamilyMedia
@@ -446,11 +447,9 @@ class MediaHomeJournalRepository(
             val cleanText = msg.message.trim()
             require(cleanText.length in 1..2000) { "Pesan wajib antara 1 sampai 2000 karakter." }
             val safeReplyId = msg.replyToId?.takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
-            val safeType = if (msg.messageType == ChatMessageType.LOVE_NOTE.name) {
-                ChatMessageType.LOVE_NOTE.name
-            } else {
-                ChatMessageType.TEXT.name
-            }
+            val allowedTypes = ChatMessageType.entries.map { it.name }.toSet()
+            val safeType = msg.messageType.takeIf { it in allowedTypes } ?: ChatMessageType.TEXT.name
+            val safeInviteStatus = msg.inviteStatus?.takeIf { it in setOf("PENDING", "ACCEPTED", "RESCHEDULE") }
             val normalized = msg.copy(
                 createdBy = uid,
                 memberUids = (msg.memberUids + uid).distinct().take(10),
@@ -464,7 +463,15 @@ class MediaHomeJournalRepository(
                 reaction = null,
                 replyToId = safeReplyId,
                 replyToSender = if (safeReplyId != null) msg.replyToSender?.trim()?.take(80)?.takeIf { it.isNotBlank() } else null,
-                replyToPreview = if (safeReplyId != null) msg.replyToPreview?.trim()?.take(160)?.takeIf { it.isNotBlank() } else null
+                replyToPreview = if (safeReplyId != null) msg.replyToPreview?.trim()?.take(160)?.takeIf { it.isNotBlank() } else null,
+                mediaDriveFileId = msg.mediaDriveFileId?.trim()?.take(200)?.takeIf { it.isNotBlank() },
+                mediaMimeType = msg.mediaMimeType?.trim()?.take(80)?.takeIf { it.isNotBlank() },
+                mediaDurationSec = msg.mediaDurationSec?.coerceIn(0, 180),
+                inlineMediaData = msg.inlineMediaData?.take(320000)?.takeIf { it.isNotBlank() },
+                inviteTitle = msg.inviteTitle?.trim()?.take(120)?.takeIf { it.isNotBlank() },
+                inviteSchedule = msg.inviteSchedule?.trim()?.take(120)?.takeIf { it.isNotBlank() },
+                inviteStatus = safeInviteStatus,
+                inviteRespondedBy = msg.inviteRespondedBy?.trim()?.take(80)?.takeIf { it.isNotBlank() }
             )
             db.collection(path).document().set(normalized.toCreateMap()).await()
             Result.success(Unit)
@@ -472,6 +479,32 @@ class MediaHomeJournalRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun respondCoupleDateInvite(
+        chatId: String,
+        status: String,
+        responderName: String
+    ): Result<Unit> {
+        val path = "couple_chats/$chatId"
+        return try {
+            requireUserId()
+            require(status in setOf("ACCEPTED", "RESCHEDULE")) { "Status ajakan kencan tidak valid." }
+            db.collection("couple_chats").document(chatId).update(
+                mapOf(
+                    "inviteStatus" to status,
+                    "inviteRespondedBy" to responderName.trim().ifBlank { "Pasangan" }.take(80),
+                    "readByPartner" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -551,6 +584,74 @@ class MediaHomeJournalRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- COUPLE PRESENCE (Mood, Real-time Typing, Miss You Pulse) ---
+    fun observeCouplePresence(uid: String): Flow<List<CouplePresence>> {
+        val path = "couple_presence"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(CouplePresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun upsertCouplePresence(
+        familyId: String,
+        memberUids: List<String>,
+        displayName: String,
+        moodEmoji: String? = null,
+        moodLabel: String? = null,
+        typingUpdatedAtMillis: Long? = null,
+        missYouPulseAtMillis: Long? = null,
+        missYouSenderName: String? = null
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val docId = "${familyId}_$uid"
+        val path = "couple_presence/$docId"
+        return try {
+            val ref = db.collection("couple_presence").document(docId)
+            val snap = ref.get().await()
+            val safeName = displayName.trim().ifBlank { "Pasangan" }.take(80)
+            if (snap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "displayName" to safeName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!moodEmoji.isNullOrBlank()) updates["moodEmoji"] = moodEmoji.trim().take(16)
+                if (!moodLabel.isNullOrBlank()) updates["moodLabel"] = moodLabel.trim().take(60)
+                if (typingUpdatedAtMillis != null) updates["typingUpdatedAtMillis"] = typingUpdatedAtMillis.coerceAtLeast(0L)
+                if (missYouPulseAtMillis != null) updates["missYouPulseAtMillis"] = missYouPulseAtMillis.coerceAtLeast(0L)
+                if (!missYouSenderName.isNullOrBlank()) updates["missYouSenderName"] = missYouSenderName.trim().take(80)
+                ref.update(updates).await()
+            } else {
+                val presence = CouplePresence(
+                    id = docId,
+                    familyId = familyId,
+                    uid = uid,
+                    memberUids = (memberUids + uid).distinct().take(10),
+                    displayName = safeName,
+                    moodEmoji = moodEmoji?.trim()?.take(16)?.takeIf { it.isNotBlank() } ?: "🥰",
+                    moodLabel = moodLabel?.trim()?.take(60)?.takeIf { it.isNotBlank() } ?: "Kangen Kamu",
+                    typingUpdatedAtMillis = (typingUpdatedAtMillis ?: 0L).coerceAtLeast(0L),
+                    missYouPulseAtMillis = (missYouPulseAtMillis ?: 0L).coerceAtLeast(0L),
+                    missYouSenderName = missYouSenderName?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+                )
+                ref.set(presence.toCreateMap()).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

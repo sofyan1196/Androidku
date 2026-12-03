@@ -263,7 +263,11 @@ data class LoveMessage(
 
 enum class ChatMessageType {
     TEXT,
-    LOVE_NOTE
+    LOVE_NOTE,
+    PHOTO,
+    VOICE,
+    DATE_INVITE,
+    DAILY_QUESTION
 }
 
 @Keep
@@ -284,6 +288,14 @@ data class CoupleChatMessage(
     val replyToId: String? = null,
     val replyToSender: String? = null,
     val replyToPreview: String? = null,
+    val mediaDriveFileId: String? = null,
+    val mediaMimeType: String? = null,
+    val mediaDurationSec: Int? = null,
+    val inlineMediaData: String? = null,
+    val inviteTitle: String? = null,
+    val inviteSchedule: String? = null,
+    val inviteStatus: String? = null,
+    val inviteRespondedBy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -303,6 +315,46 @@ data class CoupleChatMessage(
         "replyToId" to replyToId?.takeIf { it.isNotBlank() },
         "replyToSender" to replyToSender?.takeIf { it.isNotBlank() },
         "replyToPreview" to replyToPreview?.takeIf { it.isNotBlank() },
+        "mediaDriveFileId" to mediaDriveFileId?.takeIf { it.isNotBlank() },
+        "mediaMimeType" to mediaMimeType?.takeIf { it.isNotBlank() },
+        "mediaDurationSec" to mediaDurationSec,
+        "inlineMediaData" to inlineMediaData?.takeIf { it.isNotBlank() },
+        "inviteTitle" to inviteTitle?.takeIf { it.isNotBlank() },
+        "inviteSchedule" to inviteSchedule?.takeIf { it.isNotBlank() },
+        "inviteStatus" to inviteStatus?.takeIf { it.isNotBlank() },
+        "inviteRespondedBy" to inviteRespondedBy?.takeIf { it.isNotBlank() },
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CouplePresence(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val uid: String = "",
+    val memberUids: List<String> = emptyList(),
+    val displayName: String = "",
+    val moodEmoji: String = "🥰",
+    val moodLabel: String = "Kangen Kamu",
+    val typingUpdatedAtMillis: Long = 0L,
+    val missYouPulseAtMillis: Long = 0L,
+    val missYouSenderName: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @Suppress("UNCHECKED_CAST")
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "familyId" to familyId,
+        "uid" to uid,
+        "memberUids" to memberUids,
+        "displayName" to displayName,
+        "moodEmoji" to moodEmoji,
+        "moodLabel" to moodLabel,
+        "typingUpdatedAtMillis" to typingUpdatedAtMillis,
+        "missYouPulseAtMillis" to missYouPulseAtMillis,
+        "missYouSenderName" to missYouSenderName?.takeIf { it.isNotBlank() },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null } as Map<String, Any>
