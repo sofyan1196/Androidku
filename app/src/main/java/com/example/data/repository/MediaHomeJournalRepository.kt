@@ -1,0 +1,484 @@
+package com.example.data.repository
+
+import com.example.core.OperationType
+import com.example.core.extractFirestoreRootError
+import com.example.core.handleFirestoreError
+import com.example.data.model.AppNotification
+import com.example.data.model.DataVisibility
+import com.example.data.model.FamilyAlbum
+import com.example.data.model.FamilyMedia
+import com.example.data.model.JournalEntry
+import com.example.data.model.LoveMessage
+import com.example.data.model.Recipe
+import com.example.data.model.ShoppingItem
+import com.example.data.model.ShoppingList
+import com.example.data.model.ShoppingListStatus
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class MediaHomeJournalRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
+
+    // --- FAMILY ALBUMS & MEDIA ---
+    fun observeAlbums(uid: String): Flow<List<FamilyAlbum>> {
+        val path = "family_albums"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(FamilyAlbum::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.folderKey }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    fun observeMedia(uid: String): Flow<List<FamilyMedia>> {
+        val path = "family_media"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(FamilyMedia::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.capturedAtMillis }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun updateMediaCaption(mediaId: String, caption: String): Result<Unit> {
+        val path = "family_media/$mediaId"
+        return try {
+            requireUserId()
+            require(caption.length <= 500) { "Keterangan foto maksimal 500 karakter." }
+            db.collection("family_media").document(mediaId).update(
+                mapOf(
+                    "caption" to caption.trim(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMediaRecord(mediaId: String, albumId: String): Result<Unit> {
+        val path = "family_media/$mediaId"
+        return try {
+            requireUserId()
+            db.collection("family_media").document(mediaId).delete().await()
+            if (albumId.isNotBlank()) {
+                val albumSnap = db.collection("family_albums").document(albumId).get().await()
+                val currentCount = (albumSnap.getLong("mediaCount") ?: 0L)
+                if (currentCount > 0L) {
+                    db.collection("family_albums").document(albumId).update(
+                        mapOf(
+                            "mediaCount" to FieldValue.increment(-1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MY HOME: SHOPPING LISTS, ITEMS & RECIPES ---
+    fun observeShoppingLists(uid: String): Flow<List<ShoppingList>> {
+        val path = "shopping_lists"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ShoppingList::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addShoppingList(list: ShoppingList): Result<Unit> {
+        val path = "shopping_lists"
+        return try {
+            val uid = requireUserId()
+            require(list.title.trim().length in 1..100) { "Nama daftar belanja wajib diisi." }
+            val normalized = list.copy(
+                createdBy = uid,
+                memberUids = (list.memberUids + uid).distinct().take(10),
+                title = list.title.trim(),
+                status = ShoppingListStatus.AKTIF.name
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeShoppingItems(uid: String): Flow<List<ShoppingItem>> {
+        val path = "shopping_items"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ShoppingItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.checked }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addShoppingItem(item: ShoppingItem): Result<Unit> {
+        val path = "shopping_items"
+        return try {
+            val uid = requireUserId()
+            require(item.name.trim().length in 1..100) { "Nama barang wajib diisi." }
+            val normalized = item.copy(
+                createdBy = uid,
+                memberUids = (item.memberUids + uid).distinct().take(10),
+                name = item.name.trim(),
+                quantity = item.quantity.trim().ifBlank { "1" }.take(40)
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleShoppingItem(itemId: String, checked: Boolean): Result<Unit> {
+        val path = "shopping_items/$itemId"
+        return try {
+            requireUserId()
+            db.collection("shopping_items").document(itemId).update(
+                mapOf(
+                    "checked" to !checked,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteShoppingItem(itemId: String): Result<Unit> {
+        val path = "shopping_items/$itemId"
+        return try {
+            requireUserId()
+            db.collection("shopping_items").document(itemId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeRecipes(uid: String): Flow<List<Recipe>> {
+        val path = "recipes"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Recipe::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.favorite }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addRecipe(recipe: Recipe): Result<Unit> {
+        val path = "recipes"
+        return try {
+            val uid = requireUserId()
+            require(recipe.title.trim().length in 1..120) { "Judul resep wajib diisi." }
+            val normalized = recipe.copy(
+                createdBy = uid,
+                memberUids = (recipe.memberUids + uid).distinct().take(10),
+                title = recipe.title.trim(),
+                prepMinutes = recipe.prepMinutes.coerceIn(1L, 1440L),
+                category = recipe.category.trim().ifBlank { "Rumahan" }.take(60)
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleRecipeFavorite(recipeId: String, currentFavorite: Boolean): Result<Unit> {
+        val path = "recipes/$recipeId"
+        return try {
+            requireUserId()
+            db.collection("recipes").document(recipeId).update(
+                mapOf(
+                    "favorite" to !currentFavorite,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MY JOURNAL (Dual-scoped privacy query matching firestore.rules) ---
+    fun observeJournalEntries(uid: String): Flow<List<JournalEntry>> {
+        val path = "journal_entries"
+        val myEntries = db.collection(path)
+            .whereEqualTo("createdBy", uid)
+            .snapshots()
+            .map { it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+        val sharedEntries = db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .whereEqualTo("visibility", DataVisibility.FAMILY.name)
+            .snapshots()
+            .map { it.toObjects(JournalEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+        return combine(myEntries, sharedEntries) { mine, shared ->
+            (mine + shared)
+                .distinctBy { it.id }
+                .sortedByDescending { it.entryDateMillis }
+        }.catch { error ->
+            val root = extractFirestoreRootError(error)
+            if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+            throw root
+        }
+    }
+
+    suspend fun addJournalEntry(entry: JournalEntry): Result<Unit> {
+        val path = "journal_entries"
+        return try {
+            val uid = requireUserId()
+            require(entry.title.trim().length in 1..140) { "Judul jurnal wajib diisi." }
+            require(entry.content.trim().length in 1..5000) { "Isi jurnal wajib diisi." }
+            val normalized = entry.copy(
+                createdBy = uid,
+                memberUids = (entry.memberUids + uid).distinct().take(10),
+                title = entry.title.trim(),
+                content = entry.content.trim()
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteJournalEntry(entryId: String): Result<Unit> {
+        val path = "journal_entries/$entryId"
+        return try {
+            requireUserId()
+            db.collection("journal_entries").document(entryId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- LOVE CORNER ---
+    fun observeLoveMessages(uid: String): Flow<List<LoveMessage>> {
+        val path = "love_messages"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(LoveMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(compareByDescending<LoveMessage> { it.pinned }
+                        .thenByDescending { it.createdAt?.seconds ?: 0L })
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun addLoveMessage(message: LoveMessage): Result<Unit> {
+        val path = "love_messages"
+        return try {
+            val uid = requireUserId()
+            require(message.message.trim().length in 1..1000) { "Pesan cinta tidak boleh kosong." }
+            val normalized = message.copy(
+                createdBy = uid,
+                memberUids = (message.memberUids + uid).distinct().take(10),
+                message = message.message.trim()
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleLovePin(messageId: String, currentPinned: Boolean): Result<Unit> {
+        val path = "love_messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("love_messages").document(messageId).update(
+                mapOf(
+                    "pinned" to !currentPinned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markLoveRead(messageId: String): Result<Unit> {
+        val path = "love_messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("love_messages").document(messageId).update(
+                mapOf(
+                    "readByPartner" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- NOTIFICATIONS ---
+    fun observeNotifications(uid: String): Flow<List<AppNotification>> {
+        val path = "notifications"
+        return db.collection(path)
+            .whereEqualTo("recipientUid", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun sendFamilyNotification(
+        familyId: String,
+        recipientUids: List<String>,
+        title: String,
+        body: String,
+        moduleKey: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            for (recipient in recipientUids.distinct().filter { it != uid }) {
+                val notification = AppNotification(
+                    familyId = familyId,
+                    createdBy = uid,
+                    recipientUid = recipient,
+                    title = title.take(120),
+                    body = body.take(400),
+                    moduleKey = moduleKey.take(40),
+                    readStatus = "UNREAD"
+                )
+                db.collection("notifications").document().set(notification.toCreateMap()).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "notifications")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String): Result<Unit> {
+        val path = "notifications/$notificationId"
+        return try {
+            requireUserId()
+            db.collection("notifications").document(notificationId).update(
+                mapOf(
+                    "readStatus" to "READ",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+}

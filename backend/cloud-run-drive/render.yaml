@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: our-little-home-drive
+    runtime: node
+    plan: free
+    rootDir: backend/cloud-run-drive
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: GOOGLE_CLOUD_PROJECT
+        value: gen-lang-client-0466201348
+      - key: FIRESTORE_DATABASE_ID
+        value: ai-studio-android-ourlittl-344cf49c-6714-49f5-b9b3-e040bab1d1e6
+      - key: USE_SECRET_MANAGER
+        value: "false"
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      - key: OAUTH_STATE_SECRET
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false

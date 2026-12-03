@@ -1,0 +1,535 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const SOFYAN_UID = "sofyan_uid_001";
+const IMA_UID = "ima_uid_002";
+const STRANGER_UID = "stranger_uid_999";
+const FAMILY_ID = "family_hadi_001";
+const INVITE_CODE = "OLH-IMA2026";
+const BABY_ID = "alshamira_001";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastTime(offsetMs = 5000) {
+  return new Date(Date.now() - offsetMs);
+}
+
+async function seedFamilyWorkspace() {
+  const ts = pastTime(10000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("families").doc(FAMILY_ID).set({
+      name: "Keluarga Sofyan & Ima",
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      driveConnected: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("family_members").doc(SOFYAN_UID).set({
+      uid: SOFYAN_UID,
+      familyId: FAMILY_ID,
+      displayName: "Sofyan Hadi",
+      role: "ADMIN",
+      status: "ACTIVE",
+      memberUids: [SOFYAN_UID, IMA_UID],
+      relationLabel: "Suami / Ayah",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("family_members").doc(IMA_UID).set({
+      uid: IMA_UID,
+      familyId: FAMILY_ID,
+      displayName: "Himmatul Amanah",
+      role: "FAMILY_MEMBER",
+      status: "ACTIVE",
+      memberUids: [SOFYAN_UID, IMA_UID],
+      relationLabel: "Istri / Bunda",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  if (testEnv) await testEnv.clearFirestore();
+});
+
+test("Unauthenticated requests are denied across all collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(SOFYAN_UID).get());
+  await assertFails(unauthDb.collection("planner_events").where("memberUids", "array-contains", SOFYAN_UID).get());
+  await assertFails(unauthDb.collection("journal_entries").where("createdBy", "==", SOFYAN_UID).get());
+});
+
+test("Users collection isolates PII to owner and rejects list queries", async () => {
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+
+  await assertSucceeds(
+    sofyanDb.collection("users").doc(SOFYAN_UID).set({
+      uid: SOFYAN_UID,
+      displayName: "Sofyan Hadi",
+      email: "sofyan@example.com",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(imaDb.collection("users").doc(SOFYAN_UID).get());
+  await assertFails(sofyanDb.collection("users").get());
+});
+
+test("Client cannot self-assign ADMIN role or create family without trusted backend", async () => {
+  const ts = pastTime();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  await assertFails(
+    strangerDb.collection("families").doc("evil_family").set({
+      name: "Fake",
+      createdBy: STRANGER_UID,
+      memberUids: [STRANGER_UID],
+      driveConnected: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(
+    strangerDb.collection("family_members").doc(STRANGER_UID).set({
+      uid: STRANGER_UID,
+      familyId: FAMILY_ID,
+      displayName: "Attacker",
+      role: "ADMIN",
+      status: "ACTIVE",
+      memberUids: [STRANGER_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Family invite code allows onboarding only as FAMILY_MEMBER", async () => {
+  const ts = pastTime();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("families").doc(FAMILY_ID).set({
+      name: "Keluarga Sofyan",
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID],
+      driveConnected: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("family_members").doc(SOFYAN_UID).set({
+      uid: SOFYAN_UID,
+      familyId: FAMILY_ID,
+      displayName: "Sofyan Hadi",
+      role: "ADMIN",
+      status: "ACTIVE",
+      memberUids: [SOFYAN_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+
+  await assertSucceeds(
+    sofyanDb.collection("family_invites").doc(INVITE_CODE).set({
+      code: INVITE_CODE,
+      familyId: FAMILY_ID,
+      familyName: "Keluarga Sofyan",
+      createdBy: SOFYAN_UID,
+      targetRole: "FAMILY_MEMBER",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Ima cannot join as ADMIN even with valid invite code
+  await assertFails(
+    imaDb.collection("family_members").doc(IMA_UID).set({
+      uid: IMA_UID,
+      familyId: FAMILY_ID,
+      displayName: "Himmatul Amanah",
+      role: "ADMIN",
+      status: "ACTIVE",
+      memberUids: [SOFYAN_UID, IMA_UID],
+      inviteCode: INVITE_CODE,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Ima joins validly as FAMILY_MEMBER
+  await assertSucceeds(
+    imaDb.collection("family_members").doc(IMA_UID).set({
+      uid: IMA_UID,
+      familyId: FAMILY_ID,
+      displayName: "Himmatul Amanah",
+      role: "FAMILY_MEMBER",
+      status: "ACTIVE",
+      memberUids: [SOFYAN_UID, IMA_UID],
+      inviteCode: INVITE_CODE,
+      relationLabel: "Istri / Bunda",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Member cannot escalate their own role
+  await assertFails(
+    imaDb.collection("family_members").doc(IMA_UID).update({
+      role: "ADMIN",
+      updatedAt: pastTime(1000),
+    })
+  );
+});
+
+test("Planner, Finance, Baby Journal, Home, Love Corner & Media adhere to family scope and rules", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Planner event & task
+  await assertSucceeds(
+    sofyanDb.collection("planner_events").doc("evt_1").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Kontrol Posyandu Alshamira",
+      eventDateMillis: Date.now() + 86400000,
+      category: "KESEHATAN",
+      reminderEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("planner_events").where("memberUids", "array-contains", IMA_UID).get()
+  );
+  await assertFails(sofyanDb.collection("planner_events").get()); // unfiltered list denied
+
+  await assertSucceeds(
+    imaDb.collection("planner_tasks").doc("task_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Beli popok Alshamira",
+      priority: "TINGGI",
+      status: "BELUM",
+      assigneeName: "Sofyan Hadi",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sofyanDb.collection("planner_tasks").doc("task_1").update({
+      status: "SELESAI",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // Baby profile, growth, vaccination, milestone
+  await assertSucceeds(
+    sofyanDb.collection("baby_profiles").doc(BABY_ID).set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      fullName: "Alshamira",
+      nickname: "Shamira",
+      birthDateMillis: Date.now() - 100000000,
+      gender: "PEREMPUAN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("baby_growth").doc("gr_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      babyId: BABY_ID,
+      measuredAtMillis: Date.now(),
+      weightKg: 7.4,
+      heightCm: 66.5,
+      headCircumferenceCm: 42.0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("baby_vaccinations").doc("vac_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      babyId: BABY_ID,
+      vaccineName: "DPT-HB-Hib 2",
+      doseLabel: "Dosis 2",
+      status: "TERJADWAL",
+      scheduledAtMillis: Date.now() + 604800000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sofyanDb.collection("baby_milestones").doc("ms_1").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      babyId: BABY_ID,
+      title: "Tengkurap mandiri",
+      category: "MOTORIK",
+      achievedAtMillis: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Shopping, recipes, love messages, albums, media
+  await assertSucceeds(
+    imaDb.collection("shopping_lists").doc("sl_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Belanja Mingguan",
+      status: "AKTIF",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sofyanDb.collection("shopping_items").doc("si_1").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      listId: "sl_1",
+      name: "Beras Pandan Wangi",
+      quantity: "5 kg",
+      checked: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("recipes").doc("rc_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "MPASI Bubur Salmon",
+      prepMinutes: 25,
+      category: "MPASI",
+      ingredients: ["Beras 3 sdm", "Salmon 40g"],
+      steps: ["Rebus beras dan salmon", "Saring sesuai tekstur"],
+      favorite: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sofyanDb.collection("love_messages").doc("lv_1").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Sofyan Hadi",
+      message: "Terima kasih sudah selalu sabar merawat Alshamira.",
+      mood: "Bersyukur",
+      pinned: true,
+      readByPartner: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    sofyanDb.collection("family_albums").doc("alb_02").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      name: "02 Baby Alshamira",
+      folderKey: "02_BABY_ALSHAMIRA",
+      mediaCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("family_media").doc("med_1").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      albumId: "alb_02",
+      folderKey: "02_BABY_ALSHAMIRA",
+      fileName: "alshamira_smile.jpg",
+      mediaType: "IMAGE",
+      driveFileId: "1AbCdEfGhIjK",
+      mimeType: "image/jpeg",
+      capturedAtMillis: Date.now(),
+      caption: "Senyum pagi Alshamira",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Stranger cannot access any family data
+  await assertFails(strangerDb.collection("family_media").doc("med_1").get());
+  await assertFails(strangerDb.collection("baby_profiles").doc(BABY_ID).get());
+});
+
+test("Private journal entries and private finance transactions are isolated from even family Admin", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+
+  // Ima writes a PRIVATE journal entry and a PRIVATE finance transaction
+  await assertSucceeds(
+    imaDb.collection("journal_entries").doc("j_ima_private").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Refleksi Malam",
+      content: "Catatan pribadi untuk diri sendiri.",
+      mood: "Tenang",
+      visibility: "PRIVATE",
+      entryDateMillis: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    imaDb.collection("finance_transactions").doc("tx_ima_private").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Kejutan Hadiah Ulang Tahun",
+      amount: 350000,
+      txType: "PENGELUARAN",
+      category: "Pribadi",
+      visibility: "PRIVATE",
+      dateMillis: Date.now(),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Even ADMIN Sofyan CANNOT get or update Ima's private journal or private finance entry
+  await assertFails(sofyanDb.collection("journal_entries").doc("j_ima_private").get());
+  await assertFails(sofyanDb.collection("journal_entries").doc("j_ima_private").delete());
+  await assertFails(sofyanDb.collection("finance_transactions").doc("tx_ima_private").get());
+
+  // Scoped FAMILY query for Sofyan succeeds only when filtering visibility == FAMILY
+  await assertSucceeds(
+    sofyanDb.collection("journal_entries")
+      .where("memberUids", "array-contains", SOFYAN_UID)
+      .where("visibility", "==", "FAMILY")
+      .get()
+  );
+  // Broad array-contains without visibility filter fails (because private docs exist in collection scope)
+  await assertFails(
+    sofyanDb.collection("journal_entries")
+      .where("memberUids", "array-contains", SOFYAN_UID)
+      .get()
+  );
+});
+
+test("Security rules reject ghost fields, @DocumentId id fields, and future timestamps", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+
+  // Reject id key inside document body
+  await assertFails(
+    sofyanDb.collection("planner_tasks").doc("task_bad_id").set({
+      id: "task_bad_id",
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Bad payload",
+      priority: "RENDAH",
+      status: "BELUM",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject ghost field
+  await assertFails(
+    sofyanDb.collection("planner_tasks").doc("task_ghost").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Ghost field",
+      priority: "RENDAH",
+      status: "BELUM",
+      isAdminOverride: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject future timestamp
+  await assertFails(
+    sofyanDb.collection("planner_tasks").doc("task_future").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      title: "Future time",
+      priority: "RENDAH",
+      status: "BELUM",
+      createdAt: new Date(Date.now() + 120000),
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Server-only drive_secrets and oauth_states cannot be read or written by any client", async () => {
+  await seedFamilyWorkspace();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("drive_secrets").doc(FAMILY_ID).set({
+      cipherText: "encrypted_refresh_token",
+    });
+    await ctx.firestore().collection("oauth_states").doc("nonce_123").set({
+      familyId: FAMILY_ID,
+      used: false,
+    });
+  });
+
+  await assertFails(sofyanDb.collection("drive_secrets").doc(FAMILY_ID).get());
+  await assertFails(imaDb.collection("drive_secrets").doc(FAMILY_ID).get());
+  await assertFails(sofyanDb.collection("drive_secrets").doc(FAMILY_ID).set({ cipherText: "hack" }));
+  await assertFails(sofyanDb.collection("oauth_states").doc("nonce_123").get());
+});

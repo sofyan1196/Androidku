@@ -1,0 +1,768 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(list) {
+      return list is list && list.size() >= 1 && list.size() <= 10 && list[0] is string;
+    }
+
+    function hasMemberDoc(uid) {
+      return exists(/databases/$(database)/documents/family_members/$(uid));
+    }
+
+    function memberData(uid) {
+      return get(/databases/$(database)/documents/family_members/$(uid)).data;
+    }
+
+    function isActiveFamilyMember(familyId) {
+      return isSignedIn() &&
+             hasMemberDoc(request.auth.uid) &&
+             memberData(request.auth.uid).familyId == familyId &&
+             memberData(request.auth.uid).status == 'ACTIVE';
+    }
+
+    function isFamilyAdmin(familyId) {
+      return isActiveFamilyMember(familyId) &&
+             memberData(request.auth.uid).role == 'ADMIN';
+    }
+
+    function isCreator(data) {
+      return isSignedIn() && data.createdBy == request.auth.uid;
+    }
+
+    function isSharedCreateBase(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             data.createdBy == request.auth.uid &&
+             isValidMemberUids(data.memberUids) &&
+             request.auth.uid in data.memberUids &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isSharedUpdateImmutable() {
+      return incoming().familyId == existing().familyId &&
+             incoming().createdBy == existing().createdBy &&
+             incoming().createdAt == existing().createdAt &&
+             isValidMemberUids(incoming().memberUids) &&
+             isValidTimestamp(incoming().updatedAt);
+    }
+
+    // --- 1. USERS (Owner-only PII) ---
+    function isValidUserProfile(data) {
+      return isValidId(data.uid) &&
+             data.uid == request.auth.uid &&
+             isValidString(data.displayName, 1, 80) &&
+             isValidString(data.email, 3, 120) &&
+             (!('photoUrl' in data) || data.photoUrl == null || isValidString(data.photoUrl, 0, 500)) &&
+             (!('familyId' in data) || data.familyId == null || isValidId(data.familyId)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'familyId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'familyId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- 2. FAMILIES ---
+    function isValidFamily(data) {
+      return isValidString(data.name, 2, 80) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             data.driveConnected is bool &&
+             (!('driveEmail' in data) || data.driveEmail == null || isValidString(data.driveEmail, 0, 120)) &&
+             (!('driveRootFolderId' in data) || data.driveRootFolderId == null || isValidString(data.driveRootFolderId, 0, 160)) &&
+             (!('driveFolderIds' in data) || data.driveFolderIds == null || data.driveFolderIds is map) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /families/{familyId} {
+      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      // Family creation & deletion are restricted to trusted Cloud Functions / Admin SDK
+      allow create, delete: if false;
+      allow update: if isSignedIn() &&
+                       isValidId(familyId) &&
+                       isValidFamily(incoming()) &&
+                       isFamilyAdmin(familyId) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'driveConnected', 'driveEmail', 'driveRootFolderId', 'driveFolderIds', 'updatedAt']);
+    }
+
+    // --- 3. FAMILY MEMBERS (Role escalation blocked on client) ---
+    function isValidFamilyMember(data) {
+      return isValidId(data.uid) &&
+             isValidId(data.familyId) &&
+             isValidString(data.displayName, 1, 80) &&
+             data.role in ['ADMIN', 'FAMILY_MEMBER'] &&
+             data.status in ['ACTIVE', 'INVITED'] &&
+             isValidMemberUids(data.memberUids) &&
+             (!('photoUrl' in data) || data.photoUrl == null || isValidString(data.photoUrl, 0, 500)) &&
+             (!('inviteCode' in data) || data.inviteCode == null || isValidId(data.inviteCode)) &&
+             (!('relationLabel' in data) || data.relationLabel == null || isValidString(data.relationLabel, 0, 50)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_members/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && (memberId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || request.auth.uid in existing().memberUids);
+      // Client can ONLY self-register as FAMILY_MEMBER with a valid active invite code; ADMIN creation requires trusted backend
+      allow create: if isSignedIn() &&
+                       isValidId(memberId) &&
+                       memberId == request.auth.uid &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().role == 'FAMILY_MEMBER' &&
+                       incoming().status == 'ACTIVE' &&
+                       ('inviteCode' in incoming()) &&
+                       isValidId(incoming().inviteCode) &&
+                       incoming().keys().hasAll(['uid', 'familyId', 'displayName', 'role', 'status', 'memberUids', 'inviteCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'familyId', 'displayName', 'role', 'status', 'memberUids', 'photoUrl', 'inviteCode', 'relationLabel', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyMember(incoming()) &&
+                       exists(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)) &&
+                       get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.active == true &&
+                       get(/databases/$(database)/documents/family_invites/$(incoming().inviteCode)).data.familyId == incoming().familyId;
+      // Role and familyId cannot be escalated/changed from client SDK
+      allow update: if isSignedIn() &&
+                       isValidId(memberId) &&
+                       isValidFamilyMember(incoming()) &&
+                       (memberId == request.auth.uid || isFamilyAdmin(existing().familyId)) &&
+                       incoming().uid == existing().uid &&
+                       incoming().familyId == existing().familyId &&
+                       incoming().role == existing().role &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'relationLabel', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- 4. FAMILY INVITES ---
+    function isValidFamilyInvite(data) {
+      return isValidId(data.code) &&
+             isValidId(data.familyId) &&
+             isValidString(data.familyName, 2, 80) &&
+             isValidId(data.createdBy) &&
+             data.targetRole == 'FAMILY_MEMBER' &&
+             data.active is bool &&
+             (!('usedBy' in data) || data.usedBy == null || isValidId(data.usedBy)) &&
+             (!('usedAt' in data) || data.usedAt == null || isValidTimestamp(data.usedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId);
+      allow list: if isSignedIn() && existing().createdBy == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       incoming().code == inviteId &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().keys().hasAll(['code', 'familyId', 'familyName', 'createdBy', 'targetRole', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'familyId', 'familyName', 'createdBy', 'targetRole', 'active', 'usedBy', 'usedAt', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyInvite(incoming()) &&
+                       isFamilyAdmin(incoming().familyId);
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidFamilyInvite(incoming()) &&
+                       incoming().code == existing().code &&
+                       incoming().familyId == existing().familyId &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isFamilyAdmin(existing().familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])) ||
+                         (existing().active == true && incoming().active == false && incoming().usedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'usedBy', 'usedAt', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(inviteId) && isFamilyAdmin(existing().familyId);
+    }
+
+    // --- 5. PLANNER EVENTS ---
+    function isValidPlannerEvent(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 140) &&
+             data.eventDateMillis is int &&
+             data.category in ['KELUARGA', 'ANAK', 'KESEHATAN', 'SPESIAL'] &&
+             (!('description' in data) || data.description == null || isValidString(data.description, 0, 1000)) &&
+             (!('location' in data) || data.location == null || isValidString(data.location, 0, 200)) &&
+             (!('reminderEnabled' in data) || data.reminderEnabled == null || data.reminderEnabled is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /planner_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(eventId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'eventDateMillis', 'category', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'eventDateMillis', 'category', 'description', 'location', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+                       isValidPlannerEvent(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(eventId) &&
+                       isValidPlannerEvent(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'eventDateMillis', 'category', 'description', 'location', 'reminderEnabled', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(eventId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 6. PLANNER TASKS ---
+    function isValidPlannerTask(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 140) &&
+             data.priority in ['RENDAH', 'SEDANG', 'TINGGI'] &&
+             data.status in ['BELUM', 'SELESAI'] &&
+             (!('assigneeName' in data) || data.assigneeName == null || isValidString(data.assigneeName, 0, 80)) &&
+             (!('dueDateMillis' in data) || data.dueDateMillis == null || data.dueDateMillis is int) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /planner_tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(taskId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'priority', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'priority', 'status', 'assigneeName', 'dueDateMillis', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidPlannerTask(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(taskId) &&
+                       isValidPlannerTask(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'priority', 'status', 'assigneeName', 'dueDateMillis', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(taskId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 7. FINANCE TRANSACTIONS (Private & Family visibility) ---
+    function isValidFinanceTransaction(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 120) &&
+             data.amount is number && data.amount > 0 && data.amount <= 10000000000 &&
+             data.txType in ['PEMASUKAN', 'PENGELUARAN'] &&
+             isValidString(data.category, 1, 60) &&
+             data.visibility in ['FAMILY', 'PRIVATE'] &&
+             data.dateMillis is int &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /finance_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        (existing().visibility == 'PRIVATE' && isCreator(existing())) ||
+        (existing().visibility == 'FAMILY' && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId))
+      );
+      allow list: if isSignedIn() && (
+        existing().createdBy == request.auth.uid ||
+        (existing().visibility == 'FAMILY' && request.auth.uid in existing().memberUids)
+      );
+      allow create: if isSignedIn() && isValidId(txId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'amount', 'txType', 'category', 'visibility', 'dateMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'amount', 'txType', 'category', 'visibility', 'dateMillis', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidFinanceTransaction(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(txId) &&
+                       isValidFinanceTransaction(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       (isCreator(existing()) || (existing().visibility == 'FAMILY' && isFamilyAdmin(existing().familyId))) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'txType', 'category', 'visibility', 'dateMillis', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(txId) && (isCreator(existing()) || (existing().visibility == 'FAMILY' && isFamilyAdmin(existing().familyId)));
+    }
+
+    // --- 8. FINANCE BUDGETS ---
+    function isValidFinanceBudget(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.category, 1, 60) &&
+             data.limitAmount is number && data.limitAmount > 0 && data.limitAmount <= 10000000000 &&
+             isValidString(data.monthKey, 7, 7) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /finance_budgets/{budgetId} {
+      allow get: if isSignedIn() && isValidId(budgetId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(budgetId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'category', 'limitAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'category', 'limitAmount', 'monthKey', 'createdAt', 'updatedAt']) &&
+                       isValidFinanceBudget(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(budgetId) &&
+                       isValidFinanceBudget(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['category', 'limitAmount', 'monthKey', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(budgetId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 9. BABY PROFILES ---
+    function isValidBabyProfile(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.fullName, 1, 100) &&
+             isValidString(data.nickname, 1, 50) &&
+             data.birthDateMillis is int &&
+             data.gender in ['PEREMPUAN', 'LAKI_LAKI'] &&
+             (!('bloodType' in data) || data.bloodType == null || isValidString(data.bloodType, 0, 10)) &&
+             (!('birthWeightKg' in data) || data.birthWeightKg == null || (data.birthWeightKg is number && data.birthWeightKg >= 0 && data.birthWeightKg <= 20)) &&
+             (!('birthHeightCm' in data) || data.birthHeightCm == null || (data.birthHeightCm is number && data.birthHeightCm >= 0 && data.birthHeightCm <= 120)) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_profiles/{profileId} {
+      allow get: if isSignedIn() && isValidId(profileId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(profileId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'fullName', 'nickname', 'birthDateMillis', 'gender', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'fullName', 'nickname', 'birthDateMillis', 'gender', 'bloodType', 'birthWeightKg', 'birthHeightCm', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidBabyProfile(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(profileId) &&
+                       isValidBabyProfile(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'nickname', 'birthDateMillis', 'gender', 'bloodType', 'birthWeightKg', 'birthHeightCm', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(profileId) && isFamilyAdmin(existing().familyId);
+    }
+
+    // --- 10. BABY GROWTH ---
+    function isValidBabyGrowth(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.babyId) &&
+             data.measuredAtMillis is int &&
+             data.weightKg is number && data.weightKg > 0 && data.weightKg <= 60 &&
+             data.heightCm is number && data.heightCm > 0 && data.heightCm <= 180 &&
+             data.headCircumferenceCm is number && data.headCircumferenceCm > 0 && data.headCircumferenceCm <= 80 &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_growth/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(recordId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'babyId', 'measuredAtMillis', 'weightKg', 'heightCm', 'headCircumferenceCm', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'babyId', 'measuredAtMillis', 'weightKg', 'heightCm', 'headCircumferenceCm', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidBabyGrowth(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(recordId) &&
+                       isValidBabyGrowth(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().babyId == existing().babyId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['measuredAtMillis', 'weightKg', 'heightCm', 'headCircumferenceCm', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(recordId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 11. BABY VACCINATIONS ---
+    function isValidBabyVaccination(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.babyId) &&
+             isValidString(data.vaccineName, 1, 100) &&
+             isValidString(data.doseLabel, 1, 40) &&
+             data.status in ['TERJADWAL', 'SELESAI'] &&
+             data.scheduledAtMillis is int &&
+             (!('administeredAtMillis' in data) || data.administeredAtMillis == null || data.administeredAtMillis is int) &&
+             (!('clinicName' in data) || data.clinicName == null || isValidString(data.clinicName, 0, 120)) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_vaccinations/{vaccineId} {
+      allow get: if isSignedIn() && isValidId(vaccineId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(vaccineId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'babyId', 'vaccineName', 'doseLabel', 'status', 'scheduledAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'babyId', 'vaccineName', 'doseLabel', 'status', 'scheduledAtMillis', 'administeredAtMillis', 'clinicName', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidBabyVaccination(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(vaccineId) &&
+                       isValidBabyVaccination(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().babyId == existing().babyId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['vaccineName', 'doseLabel', 'status', 'scheduledAtMillis', 'administeredAtMillis', 'clinicName', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(vaccineId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 12. BABY MILESTONES ---
+    function isValidBabyMilestone(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.babyId) &&
+             isValidString(data.title, 1, 120) &&
+             data.category in ['MOTORIK', 'BAHASA', 'SOSIAL', 'KOGNITIF'] &&
+             data.achievedAtMillis is int &&
+             (!('story' in data) || data.story == null || isValidString(data.story, 0, 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /baby_milestones/{milestoneId} {
+      allow get: if isSignedIn() && isValidId(milestoneId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(milestoneId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'babyId', 'title', 'category', 'achievedAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'babyId', 'title', 'category', 'achievedAtMillis', 'story', 'createdAt', 'updatedAt']) &&
+                       isValidBabyMilestone(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(milestoneId) &&
+                       isValidBabyMilestone(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().babyId == existing().babyId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'achievedAtMillis', 'story', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(milestoneId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 13. FAMILY ALBUMS ---
+    function isValidFamilyAlbum(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.name, 1, 80) &&
+             data.folderKey in ['01_WEDDING', '02_BABY_ALSHAMIRA', '03_FAMILY_MEMORIES', '04_DOCUMENTS', '05_BACKUP'] &&
+             data.mediaCount is int && data.mediaCount >= 0 &&
+             (!('driveFolderId' in data) || data.driveFolderId == null || isValidString(data.driveFolderId, 0, 160)) &&
+             (!('description' in data) || data.description == null || isValidString(data.description, 0, 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_albums/{albumId} {
+      allow get: if isSignedIn() && isValidId(albumId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(albumId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'name', 'folderKey', 'mediaCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'name', 'folderKey', 'mediaCount', 'driveFolderId', 'description', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyAlbum(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(albumId) &&
+                       isValidFamilyAlbum(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mediaCount', 'driveFolderId', 'description', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(albumId) && isFamilyAdmin(existing().familyId);
+    }
+
+    // --- 14. FAMILY MEDIA ---
+    function isValidFamilyMedia(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.albumId) &&
+             data.folderKey in ['01_WEDDING', '02_BABY_ALSHAMIRA', '03_FAMILY_MEMORIES', '04_DOCUMENTS', '05_BACKUP'] &&
+             isValidString(data.fileName, 1, 200) &&
+             data.mediaType in ['IMAGE', 'VIDEO'] &&
+             isValidString(data.driveFileId, 1, 200) &&
+             isValidString(data.mimeType, 3, 100) &&
+             data.capturedAtMillis is int &&
+             (!('caption' in data) || data.caption == null || isValidString(data.caption, 0, 500)) &&
+             (!('driveFolderId' in data) || data.driveFolderId == null || isValidString(data.driveFolderId, 0, 160)) &&
+             (!('thumbnailUrl' in data) || data.thumbnailUrl == null || isValidString(data.thumbnailUrl, 0, 500)) &&
+             (!('sizeBytes' in data) || data.sizeBytes == null || (data.sizeBytes is int && data.sizeBytes >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /family_media/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(mediaId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'albumId', 'folderKey', 'fileName', 'mediaType', 'driveFileId', 'mimeType', 'capturedAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'albumId', 'folderKey', 'fileName', 'mediaType', 'driveFileId', 'mimeType', 'capturedAtMillis', 'caption', 'driveFolderId', 'thumbnailUrl', 'sizeBytes', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyMedia(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(mediaId) &&
+                       isValidFamilyMedia(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().driveFileId == existing().driveFileId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'albumId', 'folderKey', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(mediaId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 15. SHOPPING LISTS ---
+    function isValidShoppingList(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 100) &&
+             data.status in ['AKTIF', 'SELESAI'] &&
+             (!('storeName' in data) || data.storeName == null || isValidString(data.storeName, 0, 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /shopping_lists/{listId} {
+      allow get: if isSignedIn() && isValidId(listId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(listId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'status', 'storeName', 'createdAt', 'updatedAt']) &&
+                       isValidShoppingList(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(listId) &&
+                       isValidShoppingList(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'storeName', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(listId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 16. SHOPPING ITEMS ---
+    function isValidShoppingItem(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidId(data.listId) &&
+             isValidString(data.name, 1, 100) &&
+             isValidString(data.quantity, 1, 40) &&
+             data.checked is bool &&
+             (!('category' in data) || data.category == null || isValidString(data.category, 0, 50)) &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 250)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /shopping_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(itemId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'listId', 'name', 'quantity', 'checked', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'listId', 'name', 'quantity', 'checked', 'category', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidShoppingItem(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(itemId) &&
+                       isValidShoppingItem(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().listId == existing().listId &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'checked', 'category', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(itemId) && isActiveFamilyMember(existing().familyId);
+    }
+
+    // --- 17. RECIPES ---
+    function isValidRecipe(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 120) &&
+             data.prepMinutes is int && data.prepMinutes >= 1 && data.prepMinutes <= 1440 &&
+             isValidString(data.category, 1, 60) &&
+             data.ingredients is list && data.ingredients.size() <= 50 && (data.ingredients.size() == 0 || data.ingredients[0] is string) &&
+             data.steps is list && data.steps.size() <= 40 && (data.steps.size() == 0 || data.steps[0] is string) &&
+             data.favorite is bool &&
+             (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /recipes/{recipeId} {
+      allow get: if isSignedIn() && isValidId(recipeId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(recipeId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'prepMinutes', 'category', 'ingredients', 'steps', 'favorite', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'prepMinutes', 'category', 'ingredients', 'steps', 'favorite', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidRecipe(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(recipeId) &&
+                       isValidRecipe(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'prepMinutes', 'category', 'ingredients', 'steps', 'favorite', 'notes', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(recipeId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 18. JOURNAL ENTRIES (Strict Owner Privacy when visibility == 'PRIVATE') ---
+    function isValidJournalEntry(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.title, 1, 140) &&
+             isValidString(data.content, 1, 5000) &&
+             isValidString(data.mood, 1, 40) &&
+             data.visibility in ['PRIVATE', 'FAMILY'] &&
+             data.entryDateMillis is int &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /journal_entries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (
+        (existing().visibility == 'PRIVATE' && isCreator(existing())) ||
+        (existing().visibility == 'FAMILY' && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId))
+      );
+      allow list: if isSignedIn() && (
+        existing().createdBy == request.auth.uid ||
+        (existing().visibility == 'FAMILY' && request.auth.uid in existing().memberUids)
+      );
+      allow create: if isSignedIn() && isValidId(entryId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'title', 'content', 'mood', 'visibility', 'entryDateMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'title', 'content', 'mood', 'visibility', 'entryDateMillis', 'createdAt', 'updatedAt']) &&
+                       isValidJournalEntry(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      // Only the author can edit or delete their journal entry (even Admin cannot alter another person's private journal)
+      allow update: if isSignedIn() && isValidId(entryId) &&
+                       isValidJournalEntry(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isCreator(existing()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'mood', 'visibility', 'entryDateMillis', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(entryId) && isCreator(existing());
+    }
+
+    // --- 19. LOVE MESSAGES ---
+    function isValidLoveMessage(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.senderName, 1, 80) &&
+             isValidString(data.message, 1, 1000) &&
+             isValidString(data.mood, 1, 40) &&
+             data.pinned is bool &&
+             data.readByPartner is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /love_messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(messageId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'senderName', 'message', 'mood', 'pinned', 'readByPartner', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'senderName', 'message', 'mood', 'pinned', 'readByPartner', 'createdAt', 'updatedAt']) &&
+                       isValidLoveMessage(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(messageId) &&
+                       isValidLoveMessage(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       (
+                         (isCreator(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'mood', 'pinned', 'readByPartner', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'readByPartner', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(messageId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
+    }
+
+    // --- 20. NOTIFICATIONS ---
+    function isValidNotification(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidId(data.recipientUid) &&
+             isValidString(data.title, 1, 120) &&
+             isValidString(data.body, 1, 400) &&
+             isValidString(data.moduleKey, 1, 40) &&
+             data.readStatus in ['UNREAD', 'READ'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && existing().recipientUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().recipientUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(notificationId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'recipientUid', 'title', 'body', 'moduleKey', 'readStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'recipientUid', 'title', 'body', 'moduleKey', 'readStatus', 'createdAt', 'updatedAt']) &&
+                       isValidNotification(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       existing().recipientUid == request.auth.uid &&
+                       incoming().familyId == existing().familyId &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().recipientUid == existing().recipientUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['readStatus', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(notificationId) && existing().recipientUid == request.auth.uid;
+    }
+
+    // --- 21. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
+    match /drive_secrets/{secretDocId} {
+      allow read, write: if false;
+    }
+
+    match /oauth_states/{stateId} {
+      allow read, write: if false;
+    }
+  }
+}
