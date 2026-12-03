@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -87,6 +88,7 @@ import com.example.ui.screens.AlshamiraRecapScreen
 import com.example.ui.screens.AppRoute
 import com.example.ui.screens.BabyJournalScreen
 import com.example.ui.screens.CloudStorageScreen
+import com.example.ui.screens.CoupleChatScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.EmergencyContactsScreen
 import com.example.ui.screens.FamilyMemoriesScreen
@@ -370,6 +372,7 @@ private fun MainFamilyNavigationHost(
     val mealPlansState by mediaHomeVm.weeklyMealPlansState.collectAsStateWithLifecycle()
     val journalState by mediaHomeVm.journalState.collectAsStateWithLifecycle()
     val loveMessagesState by mediaHomeVm.loveMessagesState.collectAsStateWithLifecycle()
+    val coupleChatsState by mediaHomeVm.coupleChatsState.collectAsStateWithLifecycle()
     val notificationsState by mediaHomeVm.notificationsState.collectAsStateWithLifecycle()
 
     val familyMembers by shellViewModel.familyMembers.collectAsStateWithLifecycle()
@@ -479,6 +482,7 @@ private fun MainFamilyNavigationHost(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             composable(AppRoute.DASHBOARD.route) {
                 DashboardScreen(
@@ -492,6 +496,7 @@ private fun MainFamilyNavigationHost(
                     growthState = growthState,
                     vaccinationsState = vaccinationsState,
                     loveMessagesState = loveMessagesState,
+                    coupleChatsState = coupleChatsState,
                     uploadQueue = uploadQueue,
                     unreadNotifications = unreadNotifs,
                     isNightMode = isNightMode,
@@ -517,8 +522,7 @@ private fun MainFamilyNavigationHost(
                             }
                         }
                     },
-                    onAddSpecialMoment = { title, daysAhead, withAlarm ->
-                        val targetMillis = System.currentTimeMillis() + daysAhead.coerceAtLeast(0L) * 86_400_000L
+                    onAddSpecialMoment = { title, targetMillis, withAlarm ->
                         plannerFinanceVm.addEvent(
                             familyId = family.id,
                             memberUids = family.memberUids,
@@ -590,12 +594,24 @@ private fun MainFamilyNavigationHost(
                     onBack = { navController.popBackStack() }
                 )
             }
+            composable(AppRoute.COUPLE_CHAT.route) {
+                CoupleChatScreen(
+                    family = family,
+                    member = member,
+                    familyMembers = familyMembers,
+                    coupleChatsState = coupleChatsState,
+                    viewModel = mediaHomeVm,
+                    onOpenLoveCorner = { navigateTo(AppRoute.LOVE_CORNER) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(AppRoute.LOVE_CORNER.route) {
                 LoveCornerScreen(
                     family = family,
                     member = member,
                     loveMessagesState = loveMessagesState,
                     viewModel = mediaHomeVm,
+                    onOpenCoupleChat = { navigateTo(AppRoute.COUPLE_CHAT) },
                     onBack = { navController.popBackStack() }
                 )
             }

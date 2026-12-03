@@ -1,0 +1,65 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Our Little Home APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Restore debug keystore for Google Sign-In SHA-1
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          fi
+
+      - name: Prepare .env configuration
+        env:
+          CLOUD_RUN_DRIVE_BASE_URL: ${{ secrets.CLOUD_RUN_DRIVE_BASE_URL }}
+        run: |
+          if [ -n "$CLOUD_RUN_DRIVE_BASE_URL" ]; then
+            echo "CLOUD_RUN_DRIVE_BASE_URL=$CLOUD_RUN_DRIVE_BASE_URL" > .env
+            echo "Configured .env with CLOUD_RUN_DRIVE_BASE_URL secret"
+          else
+            cp .env.example .env
+            echo "WARNING: CLOUD_RUN_DRIVE_BASE_URL secret not set, using .env.example fallback"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Our Little Home APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OurLittleHome-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

@@ -4,6 +4,8 @@ import com.example.core.OperationType
 import com.example.core.extractFirestoreRootError
 import com.example.core.handleFirestoreError
 import com.example.data.model.AppNotification
+import com.example.data.model.ChatMessageType
+import com.example.data.model.CoupleChatMessage
 import com.example.data.model.DataVisibility
 import com.example.data.model.FamilyAlbum
 import com.example.data.model.FamilyMedia
@@ -413,6 +415,142 @@ class MediaHomeJournalRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- COUPLE CHAT (WhatsApp-style private husband & wife messaging) ---
+    fun observeCoupleChats(uid: String): Flow<List<CoupleChatMessage>> {
+        val path = "couple_chats"
+        return db.collection(path)
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(CoupleChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareBy<CoupleChatMessage> { it.sentAtMillis }
+                            .thenBy { it.createdAt?.seconds ?: 0L }
+                    )
+            }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                if (auth.currentUser?.uid == uid) handleFirestoreError(root, OperationType.LIST, path)
+                throw root
+            }
+    }
+
+    suspend fun sendCoupleChat(msg: CoupleChatMessage): Result<Unit> {
+        val path = "couple_chats"
+        return try {
+            val uid = requireUserId()
+            val cleanText = msg.message.trim()
+            require(cleanText.length in 1..2000) { "Pesan wajib antara 1 sampai 2000 karakter." }
+            val safeReplyId = msg.replyToId?.takeIf { it.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) }
+            val safeType = if (msg.messageType == ChatMessageType.LOVE_NOTE.name) {
+                ChatMessageType.LOVE_NOTE.name
+            } else {
+                ChatMessageType.TEXT.name
+            }
+            val normalized = msg.copy(
+                createdBy = uid,
+                memberUids = (msg.memberUids + uid).distinct().take(10),
+                senderName = msg.senderName.trim().ifBlank { "Pasangan" }.take(80),
+                senderRoleLabel = msg.senderRoleLabel.trim().ifBlank { "Pasangan" }.take(50),
+                message = cleanText,
+                messageType = safeType,
+                sentAtMillis = msg.sentAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis().coerceAtLeast(1L),
+                readByPartner = false,
+                pinned = false,
+                reaction = null,
+                replyToId = safeReplyId,
+                replyToSender = if (safeReplyId != null) msg.replyToSender?.trim()?.take(80)?.takeIf { it.isNotBlank() } else null,
+                replyToPreview = if (safeReplyId != null) msg.replyToPreview?.trim()?.take(160)?.takeIf { it.isNotBlank() } else null
+            )
+            db.collection(path).document().set(normalized.toCreateMap()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markCoupleChatsRead(chatIds: List<String>): Result<Unit> {
+        val path = "couple_chats"
+        return try {
+            requireUserId()
+            if (chatIds.isEmpty()) return Result.success(Unit)
+            val batch = db.batch()
+            for (id in chatIds.distinct().take(100)) {
+                val ref = db.collection(path).document(id)
+                batch.update(
+                    ref,
+                    mapOf(
+                        "readByPartner" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactCoupleChat(chatId: String, reaction: String?): Result<Unit> {
+        val path = "couple_chats/$chatId"
+        return try {
+            requireUserId()
+            val clean = reaction?.trim()?.take(16)?.takeIf { it.isNotBlank() }
+            db.collection("couple_chats").document(chatId).update(
+                mapOf(
+                    "reaction" to clean,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCoupleChatPin(chatId: String, currentPinned: Boolean): Result<Unit> {
+        val path = "couple_chats/$chatId"
+        return try {
+            requireUserId()
+            db.collection("couple_chats").document(chatId).update(
+                mapOf(
+                    "pinned" to !currentPinned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCoupleChat(chatId: String): Result<Unit> {
+        val path = "couple_chats/$chatId"
+        return try {
+            requireUserId()
+            db.collection("couple_chats").document(chatId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

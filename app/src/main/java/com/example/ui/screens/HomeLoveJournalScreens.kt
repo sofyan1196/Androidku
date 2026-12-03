@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -609,6 +610,7 @@ fun LoveCornerScreen(
     member: FamilyMember,
     loveMessagesState: UiState<List<LoveMessage>>,
     viewModel: MediaHomeJournalViewModel,
+    onOpenCoupleChat: () -> Unit = {},
     onBack: () -> Unit
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -619,7 +621,18 @@ fun LoveCornerScreen(
             ModuleTopBar(
                 title = "Love Corner",
                 subtitle = "Apresiasi & catatan hangat Sofyan & Himmatul",
-                onBack = onBack
+                onBack = onBack,
+                actions = {
+                    TextButton(onClick = onOpenCoupleChat) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Buka Chat Berdua",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Chat Berdua")
+                    }
+                }
             )
         },
         floatingActionButton = {

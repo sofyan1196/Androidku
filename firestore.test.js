@@ -700,4 +700,78 @@ test("Active members can manage family_savings_goals and family_emergency_contac
   );
 });
 
+test("Couple chat allows husband and wife to chat, reply, react, mark read, pin, and blocks strangers", async () => {
+  await seedFamilyWorkspace();
+  const ts = pastTime();
+  const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
+  const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+
+  // Sofyan sends romantic chat message
+  await assertSucceeds(
+    sofyanDb.collection("couple_chats").doc("chat_01").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Sofyan Hadi",
+      senderRoleLabel: "Suami",
+      message: "Assalamualaikum sayang, hari ini semangat ya 💕",
+      messageType: "LOVE_NOTE",
+      sentAtMillis: Date.now() - 2000,
+      readByPartner: false,
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Ima reads scoped list, marks read, reacts, pins, and replies
+  await assertSucceeds(
+    imaDb.collection("couple_chats").where("memberUids", "array-contains", IMA_UID).get()
+  );
+  await assertSucceeds(
+    imaDb.collection("couple_chats").doc("chat_01").update({
+      readByPartner: true,
+      reaction: "❤️",
+      pinned: true,
+      updatedAt: pastTime(1000),
+    })
+  );
+  await assertSucceeds(
+    imaDb.collection("couple_chats").doc("chat_02").set({
+      familyId: FAMILY_ID,
+      createdBy: IMA_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Himmatul Amanah",
+      senderRoleLabel: "Istri",
+      message: "Waalaikumsalam mas, terima kasih doanya 🥰",
+      messageType: "TEXT",
+      sentAtMillis: Date.now() - 1000,
+      readByPartner: false,
+      pinned: false,
+      replyToId: "chat_01",
+      replyToSender: "Sofyan Hadi",
+      replyToPreview: "Assalamualaikum sayang, hari ini semangat ya 💕",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Partner cannot delete or edit another's message text
+  await assertFails(
+    imaDb.collection("couple_chats").doc("chat_01").update({
+      message: "Diubah sepihak",
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertFails(imaDb.collection("couple_chats").doc("chat_01").delete());
+
+  // Stranger is completely blocked
+  await assertFails(strangerDb.collection("couple_chats").doc("chat_01").get());
+  await assertFails(
+    strangerDb.collection("couple_chats").where("memberUids", "array-contains", STRANGER_UID).get()
+  );
+});
+
+
 

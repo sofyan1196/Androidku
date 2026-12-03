@@ -432,6 +432,30 @@
       },
       "required": ["familyId", "createdBy", "memberUids", "senderName", "message", "mood", "pinned", "readByPartner", "createdAt", "updatedAt"]
     },
+    "CoupleChatMessage": {
+      "title": "CoupleChatMessage",
+      "description": "Private husband-and-wife romantic WhatsApp-style chat message.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "senderName": { "type": "string" },
+        "senderRoleLabel": { "type": "string" },
+        "message": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "LOVE_NOTE"] },
+        "sentAtMillis": { "type": "integer" },
+        "readByPartner": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "reaction": { "type": "string" },
+        "replyToId": { "type": "string" },
+        "replyToSender": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "createdBy", "memberUids", "senderName", "senderRoleLabel", "message", "messageType", "sentAtMillis", "readByPartner", "pinned", "createdAt", "updatedAt"]
+    },
     "AppNotification": {
       "title": "AppNotification",
       "description": "In-app family activity notification.",
@@ -474,6 +498,7 @@
     "/weekly_meal_plans/{planId}": { "schema": { "$ref": "#/entities/WeeklyMealPlan" }, "description": "Weekly family & MPASI meal plans" },
     "/journal_entries/{entryId}": { "schema": { "$ref": "#/entities/JournalEntry" }, "description": "Personal and shared journal entries" },
     "/love_messages/{messageId}": { "schema": { "$ref": "#/entities/LoveMessage" }, "description": "Couple love notes" },
+    "/couple_chats/{chatId}": { "schema": { "$ref": "#/entities/CoupleChatMessage" }, "description": "Private husband-and-wife romantic chat messages" },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "In-app notifications" }
   }
 }

@@ -261,6 +261,53 @@ data class LoveMessage(
     )
 }
 
+enum class ChatMessageType {
+    TEXT,
+    LOVE_NOTE
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CoupleChatMessage(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val senderName: String = "",
+    val senderRoleLabel: String = "Pasangan",
+    val message: String = "",
+    val messageType: String = ChatMessageType.TEXT.name,
+    val sentAtMillis: Long = 0L,
+    val readByPartner: Boolean = false,
+    val pinned: Boolean = false,
+    val reaction: String? = null,
+    val replyToId: String? = null,
+    val replyToSender: String? = null,
+    val replyToPreview: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    @Suppress("UNCHECKED_CAST")
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "familyId" to familyId,
+        "createdBy" to createdBy,
+        "memberUids" to memberUids,
+        "senderName" to senderName,
+        "senderRoleLabel" to senderRoleLabel,
+        "message" to message,
+        "messageType" to messageType,
+        "sentAtMillis" to sentAtMillis,
+        "readByPartner" to readByPartner,
+        "pinned" to pinned,
+        "reaction" to reaction?.takeIf { it.isNotBlank() },
+        "replyToId" to replyToId?.takeIf { it.isNotBlank() },
+        "replyToSender" to replyToSender?.takeIf { it.isNotBlank() },
+        "replyToPreview" to replyToPreview?.takeIf { it.isNotBlank() },
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null } as Map<String, Any>
+}
+
 @Keep
 @IgnoreExtraProperties
 data class AppNotification(

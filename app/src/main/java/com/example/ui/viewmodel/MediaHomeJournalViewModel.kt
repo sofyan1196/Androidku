@@ -13,6 +13,8 @@ import com.example.data.local.PendingUploadDao
 import com.example.data.local.PendingUploadEntity
 import com.example.data.local.UploadQueueStatus
 import com.example.data.model.AppNotification
+import com.example.data.model.ChatMessageType
+import com.example.data.model.CoupleChatMessage
 import com.example.data.model.DataVisibility
 import com.example.data.model.DriveFolderKey
 import com.example.data.model.FamilyAlbum
@@ -109,6 +111,15 @@ class MediaHomeJournalViewModel(
             .catch { error ->
                 val root = extractFirestoreRootError(error)
                 emit(UiState.Error(friendlyIndonesianError(root, "Gagal memuat Love Corner")))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val coupleChatsState: StateFlow<UiState<List<CoupleChatMessage>>> =
+        repository.observeCoupleChats(currentUserId)
+            .map<List<CoupleChatMessage>, UiState<List<CoupleChatMessage>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = extractFirestoreRootError(error)
+                emit(UiState.Error(friendlyIndonesianError(root, "Gagal memuat Chat Berdua")))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -404,6 +415,75 @@ class MediaHomeJournalViewModel(
     fun markLoveRead(msgId: String) {
         viewModelScope.launch {
             repository.markLoveRead(msgId)
+        }
+    }
+
+    fun sendCoupleChat(
+        familyId: String,
+        memberUids: List<String>,
+        senderName: String,
+        senderRoleLabel: String,
+        message: String,
+        messageType: ChatMessageType = ChatMessageType.TEXT,
+        replyTo: CoupleChatMessage? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = familyId,
+                    createdBy = currentUserId,
+                    memberUids = memberUids,
+                    senderName = senderName,
+                    senderRoleLabel = senderRoleLabel,
+                    message = message,
+                    messageType = messageType.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L),
+                    replyToId = replyTo?.id,
+                    replyToSender = replyTo?.senderName,
+                    replyToPreview = replyTo?.message
+                )
+            )
+            if (res.isSuccess) {
+                val preview = message.trim().take(80)
+                repository.sendFamilyNotification(
+                    familyId = familyId,
+                    recipientUids = memberUids,
+                    title = "Pesan manis dari $senderName 💕",
+                    body = preview,
+                    moduleKey = "couple_chat"
+                )
+            } else {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pesan.")
+            }
+        }
+    }
+
+    fun markCoupleChatsRead(chatIds: List<String>) {
+        if (chatIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.markCoupleChatsRead(chatIds)
+        }
+    }
+
+    fun reactCoupleChat(chatId: String, currentReaction: String?, tappedReaction: String) {
+        viewModelScope.launch {
+            val next = if (currentReaction == tappedReaction) null else tappedReaction
+            repository.reactCoupleChat(chatId, next)
+        }
+    }
+
+    fun toggleCoupleChatPin(chat: CoupleChatMessage) {
+        viewModelScope.launch {
+            repository.toggleCoupleChatPin(chat.id, chat.pinned)
+        }
+    }
+
+    fun deleteCoupleChat(chatId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteCoupleChat(chatId)
+            if (res.isFailure) {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal menghapus pesan.")
+            }
         }
     }
 

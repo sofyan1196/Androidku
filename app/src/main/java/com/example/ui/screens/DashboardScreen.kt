@@ -25,8 +25,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddAPhoto
@@ -54,7 +54,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Vaccines
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
@@ -65,9 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -89,7 +86,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -103,6 +99,7 @@ import com.example.data.local.UploadQueueStatus
 import com.example.data.model.BabyGrowth
 import com.example.data.model.BabyProfile
 import com.example.data.model.BabyVaccination
+import com.example.data.model.CoupleChatMessage
 import com.example.data.model.EventCategory
 import com.example.data.model.Family
 import com.example.data.model.FamilyMember
@@ -115,10 +112,13 @@ import com.example.data.model.PlannerTask
 import com.example.data.model.TaskStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.VaccineStatus
+import com.example.ui.components.AddSpecialMomentDialog
 import com.example.ui.components.AnimatedEntranceItem
+import com.example.ui.components.AnimatedSpecialCountdownSection
 import com.example.ui.components.PulsingHeartIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SoftBlushCard
+import com.example.ui.components.SpecialCountdownItem
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
@@ -135,6 +135,7 @@ enum class AppRoute(val route: String, val titleId: String) {
     BABY_JOURNAL("baby_journal", "Alshamira"),
     MEMORIES("memories", "Memori"),
     MY_HOME("my_home", "My Home"),
+    COUPLE_CHAT("couple_chat", "Chat Berdua"),
     LOVE_CORNER("love_corner", "Love Corner"),
     MY_JOURNAL("my_journal", "My Journal"),
     EMERGENCY_CONTACTS("emergency_contacts", "Darurat Medis"),
@@ -161,13 +162,6 @@ private sealed interface HeroSlide {
     data class CustomFile(val filePath: String, val caption: String) : HeroSlide
 }
 
-private data class CountdownItem(
-    val title: String,
-    val subtitle: String,
-    val daysLeft: Long,
-    val icon: ImageVector
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -181,13 +175,14 @@ fun DashboardScreen(
     growthState: UiState<List<BabyGrowth>>,
     vaccinationsState: UiState<List<BabyVaccination>>,
     loveMessagesState: UiState<List<LoveMessage>>,
+    coupleChatsState: UiState<List<CoupleChatMessage>> = UiState.Success(emptyList()),
     uploadQueue: List<PendingUploadEntity>,
     unreadNotifications: Int,
     isNightMode: Boolean,
     customHeroPhotoPaths: List<String>,
     onToggleNightMode: () -> Unit,
     onAddHeroPhoto: (android.net.Uri) -> Unit,
-    onAddSpecialMoment: (title: String, daysAhead: Long, withAlarm: Boolean) -> Unit,
+    onAddSpecialMoment: (title: String, targetMillis: Long, withAlarm: Boolean) -> Unit,
     onNavigate: (AppRoute) -> Unit,
     onOpenNotifications: () -> Unit
 ) {
@@ -201,6 +196,9 @@ fun DashboardScreen(
     val nextVaccine = (vaccinationsState as? UiState.Success)?.data
         ?.firstOrNull { it.status == VaccineStatus.TERJADWAL.name }
     val latestLove = (loveMessagesState as? UiState.Success)?.data?.firstOrNull()
+    val coupleChats = (coupleChatsState as? UiState.Success)?.data.orEmpty()
+    val latestChat = coupleChats.lastOrNull()
+    val unreadChatsCount = coupleChats.count { it.createdBy != member.uid && !it.readByPartner }
 
     val pendingUploadsCount = uploadQueue.count { it.status != UploadQueueStatus.SELESAI.name }
     val totalIncome = transactions.filter { it.txType == TransactionType.PEMASUKAN.name }.sumOf { it.amount }
@@ -244,6 +242,7 @@ fun DashboardScreen(
     }
 
     val quickChips = listOf(
+        QuickActionChip("Chat Berdua", Icons.AutoMirrored.Filled.Chat, AppRoute.COUPLE_CHAT),
         QuickActionChip("Jadwal", Icons.Filled.CalendarMonth, AppRoute.PLANNER),
         QuickActionChip("Menu Minggu", Icons.Filled.RestaurantMenu, AppRoute.MY_HOME),
         QuickActionChip("Alshamira", Icons.Filled.ChildCare, AppRoute.BABY_JOURNAL),
@@ -257,6 +256,8 @@ fun DashboardScreen(
     )
 
     val shortcuts = listOf(
+        HubShortcut(AppRoute.COUPLE_CHAT, "Chat Romantis Berdua", Icons.AutoMirrored.Filled.Chat, "hub_couple_chat"),
+        HubShortcut(AppRoute.LOVE_CORNER, "Catatan Cinta", Icons.Filled.Favorite, "hub_love_corner"),
         HubShortcut(AppRoute.PLANNER, "Jadwal & Alarm", Icons.Filled.CalendarMonth, "hub_planner"),
         HubShortcut(AppRoute.FINANCE, "Kas & Tabungan", Icons.Filled.AccountBalanceWallet, "hub_finance"),
         HubShortcut(AppRoute.BABY_JOURNAL, "Tumbuh & Kesehatan", Icons.Filled.ChildCare, "hub_baby"),
@@ -264,7 +265,6 @@ fun DashboardScreen(
         HubShortcut(AppRoute.ALSHAMIRA_RECAP, "Poster & Ekspor PDF", Icons.Filled.PictureAsPdf, "hub_recap"),
         HubShortcut(AppRoute.MEMORIES, "Galeri Keluarga", Icons.Filled.PhotoLibrary, "hub_memories"),
         HubShortcut(AppRoute.MY_HOME, "Menu & Belanja", Icons.Filled.Home, "hub_my_home"),
-        HubShortcut(AppRoute.LOVE_CORNER, "Pesan Pasangan", Icons.Filled.Favorite, "hub_love_corner"),
         HubShortcut(AppRoute.MY_JOURNAL, "Catatan Pribadi", Icons.Filled.AutoStories, "hub_my_journal"),
         HubShortcut(AppRoute.SETTINGS, "Tema, Widget & Drive", Icons.Filled.Settings, "hub_settings")
     )
@@ -527,59 +527,20 @@ fun DashboardScreen(
                 }
             }
 
-            // Special Moments Countdown Carousel
+            // Special Moments Animated Countdown Carousel
             item {
                 AnimatedEntranceItem(index = 2) {
-                    Column {
-                        SectionHeader(
-                            title = "Hitung Mundur Momen Spesial",
-                            icon = Icons.Filled.Celebration,
-                            actionLabel = "+ Momen",
-                            onActionClick = { showAddCountdownDialog = true }
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(countdowns) { item ->
-                                SoftBlushCard(
-                                    modifier = Modifier.width(210.dp),
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    onClick = { onNavigate(AppRoute.PLANNER) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = item.icon,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        StatusPill(
-                                            label = when {
-                                                item.daysLeft <= 0L -> "Hari Ini!"
-                                                else -> "H-${item.daysLeft} Hari"
-                                            }
-                                        )
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = item.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                    AnimatedSpecialCountdownSection(
+                        countdowns = countdowns,
+                        onAddClick = { showAddCountdownDialog = true },
+                        onCardClick = { item ->
+                            if (item.isPlaceholder) {
+                                showAddCountdownDialog = true
+                            } else {
+                                onNavigate(AppRoute.PLANNER)
                             }
                         }
-                    }
+                    )
                 }
             }
 
@@ -777,6 +738,52 @@ fun DashboardScreen(
                 }
             }
 
+            // Chat Berdua (Suami & Istri) spotlight card
+            item {
+                AnimatedEntranceItem(index = 5) {
+                    SoftBlushCard(
+                        modifier = Modifier.testTag("dashboard_couple_chat_card"),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        onClick = { onNavigate(AppRoute.COUPLE_CHAT) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                                    contentDescription = "Chat Berdua",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Chat Berdua (Suami & Istri)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            StatusPill(
+                                label = if (unreadChatsCount > 0) "$unreadChatsCount Baru 💕" else "Buka Chat",
+                                containerColor = if (unreadChatsCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surface,
+                                contentColor = if (unreadChatsCount > 0) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.primary,
+                                icon = Icons.Filled.Favorite
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = latestChat?.let { "${it.senderName}: \"${it.message}\"" }
+                                ?: "Ruang chat romantis privat seperti WA khusus Anda & pasangan. Ketuk untuk menyapa 💕",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             // Latest Love Corner spotlight with pulsing heart
             item {
                 AnimatedEntranceItem(index = 5) {
@@ -923,50 +930,10 @@ fun DashboardScreen(
     }
 
     if (showAddCountdownDialog) {
-        var title by remember { mutableStateOf("") }
-        var daysText by remember { mutableStateOf("30") }
-        var withAlarm by remember { mutableStateOf(true) }
-
-        AlertDialog(
-            onDismissRequest = { showAddCountdownDialog = false },
-            title = { Text("Tambah Momen Spesial") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Nama Momen (mis. Anniversary, Ultah)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = daysText,
-                        onValueChange = { daysText = it.filter { c -> c.isDigit() } },
-                        label = { Text("Berapa hari lagi dari hari ini?") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Nyalakan Alarm Pengingat", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = withAlarm, onCheckedChange = { withAlarm = it })
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val days = (daysText.toLongOrNull() ?: 1L).coerceAtLeast(0L)
-                        onAddSpecialMoment(title, days, withAlarm)
-                        showAddCountdownDialog = false
-                    },
-                    enabled = title.isNotBlank()
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddCountdownDialog = false }) { Text("Batal") }
+        AddSpecialMomentDialog(
+            onDismiss = { showAddCountdownDialog = false },
+            onSave = { title, targetMillis, withAlarm ->
+                onAddSpecialMoment(title, targetMillis, withAlarm)
             }
         )
     }
@@ -976,34 +943,34 @@ private fun buildCountdowns(
     events: List<PlannerEvent>,
     baby: BabyProfile?,
     nextVaccine: BabyVaccination?
-): List<CountdownItem> {
+): List<SpecialCountdownItem> {
     val now = System.currentTimeMillis()
-    val list = mutableListOf<CountdownItem>()
+    val list = mutableListOf<SpecialCountdownItem>()
 
     events
         .filter { it.eventDateMillis >= now - 86_400_000L }
         .sortedBy { it.eventDateMillis }
         .take(3)
         .forEach { ev ->
-            val diff = TimeUnit.MILLISECONDS.toDays((ev.eventDateMillis - now).coerceAtLeast(0L))
             val icon = if (ev.category == EventCategory.SPESIAL.name) Icons.Filled.Celebration else Icons.Filled.EventAvailable
             list.add(
-                CountdownItem(
+                SpecialCountdownItem(
+                    id = "ev_${ev.id}_${ev.eventDateMillis}",
                     title = ev.title,
                     subtitle = formatDateId(ev.eventDateMillis),
-                    daysLeft = diff,
+                    targetMillis = ev.eventDateMillis,
                     icon = icon
                 )
             )
         }
 
     if (nextVaccine != null && nextVaccine.scheduledAtMillis >= now - 86_400_000L) {
-        val diff = TimeUnit.MILLISECONDS.toDays((nextVaccine.scheduledAtMillis - now).coerceAtLeast(0L))
         list.add(
-            CountdownItem(
+            SpecialCountdownItem(
+                id = "vac_${nextVaccine.id}",
                 title = "Vaksin ${nextVaccine.vaccineName}",
                 subtitle = formatDateId(nextVaccine.scheduledAtMillis),
-                daysLeft = diff,
+                targetMillis = nextVaccine.scheduledAtMillis,
                 icon = Icons.Filled.Vaccines
             )
         )
@@ -1011,12 +978,12 @@ private fun buildCountdowns(
 
     if (baby != null && baby.birthDateMillis > 0L) {
         val nextBday = nextAnnualOccurrence(baby.birthDateMillis)
-        val diff = TimeUnit.MILLISECONDS.toDays((nextBday - now).coerceAtLeast(0L))
         list.add(
-            CountdownItem(
+            SpecialCountdownItem(
+                id = "bday_${baby.id}",
                 title = "Ulang Tahun ${baby.nickname}",
                 subtitle = formatDateId(nextBday),
-                daysLeft = diff,
+                targetMillis = nextBday,
                 icon = Icons.Filled.ChildCare
             )
         )
@@ -1024,19 +991,23 @@ private fun buildCountdowns(
 
     if (list.isEmpty()) {
         list.add(
-            CountdownItem(
+            SpecialCountdownItem(
+                id = "placeholder_anniv",
                 title = "Anniversary & Momen Keluarga",
                 subtitle = "Ketuk + Momen untuk atur tanggal",
-                daysLeft = 30L,
-                icon = Icons.Filled.Favorite
+                targetMillis = now + TimeUnit.DAYS.toMillis(30L),
+                icon = Icons.Filled.Favorite,
+                isPlaceholder = true
             )
         )
         list.add(
-            CountdownItem(
+            SpecialCountdownItem(
+                id = "placeholder_milad",
                 title = "Milad Alshamira",
                 subtitle = "Lengkapi tanggal lahir di tab Alshamira",
-                daysLeft = 90L,
-                icon = Icons.Filled.Celebration
+                targetMillis = now + TimeUnit.DAYS.toMillis(90L),
+                icon = Icons.Filled.Celebration,
+                isPlaceholder = true
             )
         )
     }

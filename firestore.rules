@@ -917,7 +917,50 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(contactId) && (isCreator(existing()) || isFamilyAdmin(existing().familyId));
     }
 
-    // --- 25. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
+    // --- 25. COUPLE CHATS (Private Husband & Wife WhatsApp-style Messaging) ---
+    function isValidCoupleChat(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.createdBy) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidString(data.senderName, 1, 80) &&
+             isValidString(data.senderRoleLabel, 1, 50) &&
+             isValidString(data.message, 1, 2000) &&
+             data.messageType in ['TEXT', 'LOVE_NOTE'] &&
+             data.sentAtMillis is int && data.sentAtMillis > 0 &&
+             data.readByPartner is bool &&
+             data.pinned is bool &&
+             (!('reaction' in data) || data.reaction == null || isValidString(data.reaction, 1, 16)) &&
+             (!('replyToId' in data) || data.replyToId == null || isValidId(data.replyToId)) &&
+             (!('replyToSender' in data) || data.replyToSender == null || isValidString(data.replyToSender, 1, 80)) &&
+             (!('replyToPreview' in data) || data.replyToPreview == null || isValidString(data.replyToPreview, 1, 160)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /couple_chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow create: if isSignedIn() && isValidId(chatId) &&
+                       isSharedCreateBase(incoming()) &&
+                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType', 'sentAtMillis', 'readByPartner', 'pinned', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType', 'sentAtMillis', 'readByPartner', 'pinned', 'reaction', 'replyToId', 'replyToSender', 'replyToPreview', 'createdAt', 'updatedAt']) &&
+                       isValidCoupleChat(incoming()) &&
+                       isActiveFamilyMember(incoming().familyId);
+      allow update: if isSignedIn() && isValidId(chatId) &&
+                       isValidCoupleChat(incoming()) &&
+                       isSharedUpdateImmutable() &&
+                       incoming().sentAtMillis == existing().sentAtMillis &&
+                       incoming().senderName == existing().senderName &&
+                       incoming().senderRoleLabel == existing().senderRoleLabel &&
+                       isActiveFamilyMember(existing().familyId) &&
+                       (
+                         (isCreator(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'messageType', 'pinned', 'reaction', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['readByPartner', 'pinned', 'reaction', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(chatId) && isCreator(existing()) && isActiveFamilyMember(existing().familyId);
+    }
+
+    // --- 26. SERVER-ONLY SECRETS & OAUTH STATES (Admin SDK only, zero client access) ---
     match /drive_secrets/{secretDocId} {
       allow read, write: if false;
     }
