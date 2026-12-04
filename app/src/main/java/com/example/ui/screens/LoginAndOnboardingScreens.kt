@@ -23,6 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,13 +51,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.auth.AuthFailureInfo
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.SoftBlushCard
@@ -67,10 +74,14 @@ fun LoginScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
 
     var isLoading by remember { mutableStateOf(false) }
     var isAutoChecking by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var authFailure by remember { mutableStateOf<AuthFailureInfo?>(null) }
+    var showDiagnosticDetail by remember { mutableStateOf(false) }
+    var diagnosticCopied by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -175,7 +186,9 @@ fun LoginScreen(
 
                     Button(
                         onClick = {
-                            errorMessage = null
+                            authFailure = null
+                            showDiagnosticDetail = false
+                            diagnosticCopied = false
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
@@ -184,14 +197,11 @@ fun LoginScreen(
                                     isLoading = false
                                     onAuthSuccess()
                                 },
-                                onAuthError = { msg ->
+                                onAuthFailure = { failure ->
                                     isLoading = false
-                                    errorMessage = msg
+                                    authFailure = failure
                                 },
-                                scope = scope,
-                                onAuthCancelled = {
-                                    isLoading = false
-                                }
+                                scope = scope
                             )
                         },
                         enabled = !isLoading && !isAutoChecking,
@@ -226,13 +236,83 @@ fun LoginScreen(
                         }
                     }
 
-                    if (!errorMessage.isNullOrBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = errorMessage!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                    authFailure?.let { failure ->
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("login_auth_error_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ErrorOutline,
+                                        contentDescription = "Login gagal",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = failure.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { showDiagnosticDetail = !showDiagnosticDetail },
+                                        modifier = Modifier.testTag("login_toggle_diagnostic_btn")
+                                    ) {
+                                        Text(
+                                            text = if (showDiagnosticDetail) "Tutup Detail SHA-1" else "Lihat Detail & SHA-1 APK",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (showDiagnosticDetail) {
+                                        TextButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(failure.diagnosticDetail))
+                                                diagnosticCopied = true
+                                            },
+                                            modifier = Modifier.testTag("login_copy_diagnostic_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = "Salin diagnosa",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (diagnosticCopied) "Tersalin" else "Salin",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showDiagnosticDetail) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = failure.diagnosticDetail,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

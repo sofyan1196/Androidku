@@ -39,35 +39,112 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="GitHub Secret (DEBUG_KEYSTORE_BASE64)"
             echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
           elif [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="File repositori (debug.keystore.base64)"
             echo "Restored debug.keystore from debug.keystore.base64"
           else
-            echo "WARNING: debug.keystore.base64 not found, generating fallback debug.keystore"
+            KEYSTORE_SOURCE="Fallback acak (SHA-1 tidak terdaftar di Firebase!)"
+            echo "::warning::debug.keystore.base64 tidak ditemukan! Membuat keystore sementara (Google Sign-In akan ditolak kecuali SHA-1 didaftarkan ke Firebase)."
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Restore app/google-services.json
+          CERT_INFO=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android)
+          ACTIVE_SHA1=$(printf '%s\n' "$CERT_INFO" | grep -E "^\s*SHA1:" | head -n 1 | sed 's/.*SHA1:[[:space:]]*//' | tr -d '[:space:]')
+          ACTIVE_SHA256=$(printf '%s\n' "$CERT_INFO" | grep -E "^\s*SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//' | tr -d '[:space:]')
+          ACTIVE_CERT_HASH=$(printf '%s' "$ACTIVE_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+
+          echo "KEYSTORE_SOURCE=$KEYSTORE_SOURCE" >> "$GITHUB_ENV"
+          echo "ACTIVE_SHA1=$ACTIVE_SHA1" >> "$GITHUB_ENV"
+          echo "ACTIVE_SHA256=$ACTIVE_SHA256" >> "$GITHUB_ENV"
+          echo "ACTIVE_CERT_HASH=$ACTIVE_CERT_HASH" >> "$GITHUB_ENV"
+          echo "Active APK Signing SHA-1: $ACTIVE_SHA1"
+
+      - name: Restore & verify app/google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            GS_SOURCE="GitHub Secret (GOOGLE_SERVICES_JSON)"
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
-          elif [ ! -f app/google-services.json ]; then
+          elif [ -f app/google-services.json ]; then
+            GS_SOURCE="File repositori (app/google-services.json)"
+            echo "Using repository app/google-services.json"
+          else
             echo "::error::File app/google-services.json tidak ditemukan! Tambahkan secret GOOGLE_SERVICES_JSON di GitHub Repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
+          export GS_SOURCE
           python3 - << 'PY'
-          import json, sys
+          import json, os, sys
+
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)
+
           keys = list(data.keys()) if isinstance(data, dict) else []
           if "project_info" not in data or "client" not in data:
-              print(f"::error::Isi secret GOOGLE_SERVICES_JSON salah/tidak lengkap! Key yang terbaca hanya: {keys}. Pastikan yang disalin adalah seluruh isi file app/google-services.json dari baris 1 ({{) sampai baris terakhir (}}).")
+              print(f"::error::Isi app/google-services.json tidak lengkap! Key yang terbaca hanya: {keys}.")
               sys.exit(1)
-          print("Verified app/google-services.json has project_info and client.")
+
+          project_id = data["project_info"].get("project_id", "-")
+          expected_pkg = "com.sofyan.ourlittlehome"
+          matching_clients = [
+              c for c in data.get("client", [])
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected_pkg
+          ]
+          if not matching_clients:
+              print(f"::error::app/google-services.json tidak memiliki client untuk package_name '{expected_pkg}'.")
+              sys.exit(1)
+
+          client = matching_clients[0]
+          oauth_clients = client.get("oauth_client", [])
+          web_clients = [oc for oc in oauth_clients if oc.get("client_type") == 3]
+          if not web_clients:
+              print("::error::oauth_client dengan client_type=3 (default_web_client_id) tidak ditemukan di app/google-services.json. Google Sign-In tidak akan berfungsi! Unduh ulang google-services.json dari Firebase Console setelah mengaktifkan Google Sign-In.")
+              sys.exit(1)
+
+          cert_hashes = [
+              oc.get("android_info", {}).get("certificate_hash", "").replace(":", "").lower()
+              for oc in oauth_clients
+              if oc.get("client_type") == 1 and oc.get("android_info", {}).get("certificate_hash")
+          ]
+          active_hash = os.environ.get("ACTIVE_CERT_HASH", "").strip().lower()
+          active_sha1 = os.environ.get("ACTIVE_SHA1", "-")
+          active_sha256 = os.environ.get("ACTIVE_SHA256", "-")
+          ks_source = os.environ.get("KEYSTORE_SOURCE", "-")
+          gs_source = os.environ.get("GS_SOURCE", "-")
+
+          sha_matched = bool(active_hash and active_hash in cert_hashes)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write("### Verifikasi Google Sign-In & Keystore APK\n\n")
+                  sf.write(f"- **Sumber Keystore**: {ks_source}\n")
+                  sf.write(f"- **Sumber google-services.json**: {gs_source}\n")
+                  sf.write(f"- **Firebase Project ID**: `{project_id}`\n")
+                  sf.write(f"- **Package Name**: `{expected_pkg}`\n")
+                  sf.write(f"- **Web OAuth Client (`client_type: 3`)**: Ditemukan\n")
+                  sf.write(f"- **SHA-1 Penandatangan APK**: `{active_sha1}`\n")
+                  sf.write(f"- **SHA-256 Penandatangan APK**: `{active_sha256}`\n")
+                  sf.write(f"- **Certificate Hash di google-services.json**: `{', '.join(cert_hashes) or 'Tidak ada'}`\n")
+                  if sha_matched:
+                      sf.write("- **Status Kecocokan SHA-1**: COCOK ✅\n\n")
+                  else:
+                      sf.write("- **Status Kecocokan SHA-1**: TIDAK COCOK ⚠️ (Pop-up login Google bisa tertutup otomatis di HP!)\n")
+                      sf.write(
+                          "  - Pastikan secret `DEBUG_KEYSTORE_BASE64` di GitHub tidak menimpa `debug.keystore.base64` bawaan proyek, **atau** daftarkan SHA-1 di atas ke Firebase Console -> Project Settings -> Android App lalu perbarui `GOOGLE_SERVICES_JSON`.\n\n"
+                      )
+
+          if not sha_matched:
+              print(
+                  f"::warning::SHA-1 APK aktif ({active_sha1} / hash={active_hash}) TIDAK ditemukan di google-services.json ({cert_hashes}). "
+                  "Jika menggunakan APK ini, Google Sign-In akan menolak atau menutup pop-up setelah memilih email kecuali SHA-1 ini sudah didaftarkan di Firebase Console (atau hapus secret DEBUG_KEYSTORE_BASE64 yang tidak cocok)."
+              )
+          else:
+              print(f"Verified SHA-1 match between APK keystore and app/google-services.json ({active_sha1}).")
           PY
 
       - name: Prepare .env configuration
