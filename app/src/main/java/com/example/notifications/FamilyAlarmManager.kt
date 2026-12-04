@@ -27,6 +27,9 @@ object FamilyAlarmManager {
     const val CHANNEL_MUSICAL_ALARM = "family_musical_alarm_v1"
     const val CHANNEL_RINGTONE_ALARM = "family_ringtone_alarm_v1"
     const val CHANNEL_GENTLE_REMINDER = "family_gentle_reminder_v1"
+    const val CHANNEL_COUPLE_CHAT = "family_couple_chat_v1"
+    const val CHANNEL_LOVE_CAPSULE = "family_love_capsule_v1"
+    const val CHANNEL_ALSHAMIRA_UPDATES = "family_alshamira_updates_v1"
 
     const val ACTION_TRIGGER_ALARM = "com.sofyan.ourlittlehome.ACTION_TRIGGER_ALARM"
     const val ACTION_DISMISS_ALARM = "com.sofyan.ourlittlehome.ACTION_DISMISS_ALARM"
@@ -36,6 +39,7 @@ object FamilyAlarmManager {
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_BODY = "extra_body"
     const val EXTRA_TONE_MODE = "extra_tone_mode"
+    const val EXTRA_TARGET_ROUTE = "extra_target_route"
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -106,7 +110,69 @@ object FamilyAlarmManager {
             enableVibration(true)
         }
 
-        manager.createNotificationChannels(listOf(musicalChannel, ringtoneChannel, gentleChannel))
+        val chatSoundAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        val coupleChatChannel = NotificationChannel(
+            CHANNEL_COUPLE_CHAT,
+            context.getString(R.string.notif_channel_couple_chat_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notif_channel_couple_chat_desc)
+            setSound(gentleUri, chatSoundAttrs)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 140L, 90L, 220L)
+            enableLights(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val loveCapsuleChannel = NotificationChannel(
+            CHANNEL_LOVE_CAPSULE,
+            context.getString(R.string.notif_channel_love_capsule_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notif_channel_love_capsule_desc)
+            setSound(
+                gentleUri,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val alshamiraUpdatesChannel = NotificationChannel(
+            CHANNEL_ALSHAMIRA_UPDATES,
+            context.getString(R.string.notif_channel_alshamira_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notif_channel_alshamira_desc)
+            setSound(
+                gentleUri,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        manager.createNotificationChannels(
+            listOf(
+                musicalChannel,
+                ringtoneChannel,
+                gentleChannel,
+                coupleChatChannel,
+                loveCapsuleChannel,
+                alshamiraUpdatesChannel
+            )
+        )
     }
 
     fun resolveToneUri(toneMode: AlarmToneMode): Uri {
@@ -126,7 +192,8 @@ object FamilyAlarmManager {
         triggerAtMillis: Long,
         title: String,
         body: String,
-        toneMode: AlarmToneMode = AlarmToneMode.MUSICAL_ALARM
+        toneMode: AlarmToneMode = AlarmToneMode.MUSICAL_ALARM,
+        targetRoute: String = "dashboard"
     ) {
         ensureNotificationChannels(context)
         val safeTrigger = triggerAtMillis.coerceAtLeast(System.currentTimeMillis() + 2000L)
@@ -136,6 +203,7 @@ object FamilyAlarmManager {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_TONE_MODE, toneMode.name)
+            putExtra(EXTRA_TARGET_ROUTE, targetRoute)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -226,7 +294,8 @@ object FamilyAlarmManager {
         alarmId: Int,
         title: String,
         body: String,
-        toneMode: AlarmToneMode
+        toneMode: AlarmToneMode,
+        targetRoute: String = "dashboard"
     ) {
         if (!hasNotificationPermission(context)) return
         ensureNotificationChannels(context)
@@ -241,7 +310,8 @@ object FamilyAlarmManager {
             context,
             alarmId,
             Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_TARGET_ROUTE, targetRoute)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -337,6 +407,7 @@ class FamilyAlarmReceiver : BroadcastReceiver() {
                 val title = intent.getStringExtra(FamilyAlarmManager.EXTRA_TITLE) ?: "Pengingat Keluarga"
                 val body = intent.getStringExtra(FamilyAlarmManager.EXTRA_BODY) ?: "Waktunya cek jadwal keluarga."
                 val modeName = intent.getStringExtra(FamilyAlarmManager.EXTRA_TONE_MODE)
+                val targetRoute = intent.getStringExtra(FamilyAlarmManager.EXTRA_TARGET_ROUTE) ?: "dashboard"
                 val toneMode = AlarmToneMode.entries.firstOrNull { it.name == modeName }
                     ?: AlarmToneMode.MUSICAL_ALARM
                 FamilyAlarmManager.scheduleAlarmAt(
@@ -345,16 +416,18 @@ class FamilyAlarmReceiver : BroadcastReceiver() {
                     triggerAtMillis = System.currentTimeMillis() + 10 * 60_000L,
                     title = title,
                     body = body,
-                    toneMode = toneMode
+                    toneMode = toneMode,
+                    targetRoute = targetRoute
                 )
             }
             FamilyAlarmManager.ACTION_TRIGGER_ALARM -> {
                 val title = intent.getStringExtra(FamilyAlarmManager.EXTRA_TITLE) ?: "Pengingat Keluarga"
                 val body = intent.getStringExtra(FamilyAlarmManager.EXTRA_BODY) ?: "Ada agenda penting untuk keluarga kita."
                 val modeName = intent.getStringExtra(FamilyAlarmManager.EXTRA_TONE_MODE)
+                val targetRoute = intent.getStringExtra(FamilyAlarmManager.EXTRA_TARGET_ROUTE) ?: "dashboard"
                 val toneMode = AlarmToneMode.entries.firstOrNull { it.name == modeName }
                     ?: AlarmToneMode.MUSICAL_ALARM
-                FamilyAlarmManager.showAlarmNotification(context, alarmId, title, body, toneMode)
+                FamilyAlarmManager.showAlarmNotification(context, alarmId, title, body, toneMode, targetRoute)
             }
         }
     }

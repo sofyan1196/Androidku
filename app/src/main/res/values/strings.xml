@@ -1,4 +1,13 @@
 <resources>
     <string name="app_name">Our Little Home</string>
     <string name="widget_family_desc">Menu masak harian &amp; pesan cinta keluarga Rumah Kecil Kita</string>
+    <string name="notif_channel_couple_chat_name">Chat Berdua &amp; Sinyal Rindu</string>
+    <string name="notif_channel_couple_chat_desc">Pesan teks, foto, pesan suara, sinyal rindu, dan ajakan kencan pasangan</string>
+    <string name="notif_channel_love_capsule_name">Love Corner &amp; Kapsul Waktu</string>
+    <string name="notif_channel_love_capsule_desc">Catatan cinta dan kapsul waktu Alshamira yang siap dibuka</string>
+    <string name="notif_channel_alshamira_name">Pembaruan Alshamira</string>
+    <string name="notif_channel_alshamira_desc">Jadwal vaksin, tumbuh kembang, dan catatan kesehatan Alshamira</string>
+    <string name="notif_permission_title">Aktifkan Notif Chat &amp; Keluarga</string>
+    <string name="notif_permission_desc">Supaya pesan Chat Berdua, sinyal rindu, dan kabar Alshamira langsung muncul di layar kunci seperti WhatsApp.</string>
+    <string name="notif_permission_action">Aktifkan Notif</string>
 </resources>

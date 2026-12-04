@@ -13,6 +13,7 @@ import com.example.core.TimeCapsulePdfExporter
 import com.example.core.UiState
 import com.example.core.extractFirestoreRootError
 import com.example.core.friendlyIndonesianError
+import com.example.data.local.AlarmToneMode
 import com.example.data.model.AlshamiraTimeCapsule
 import com.example.data.model.BabyVoiceCategory
 import com.example.data.model.BabyVoiceMemory
@@ -23,7 +24,9 @@ import com.example.data.model.Family
 import com.example.data.model.FamilyMember
 import com.example.data.model.TimeCapsuleSlide
 import com.example.data.remote.DriveBackendClient
+import com.example.data.repository.MediaHomeJournalRepository
 import com.example.data.repository.TimeCapsuleAndVoiceRepository
+import com.example.notifications.FamilyAlarmManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,7 +55,8 @@ data class DraftCapsuleSlide(
 class TimeCapsuleAndVoiceViewModel(
     private val repository: TimeCapsuleAndVoiceRepository,
     private val driveBackend: DriveBackendClient,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val notificationRepo: MediaHomeJournalRepository? = null
 ) : ViewModel() {
 
     private val _message = MutableStateFlow<String?>(null)
@@ -181,6 +185,25 @@ class TimeCapsuleAndVoiceViewModel(
                 val res = repository.createTimeCapsuleWithSlides(capsule, preparedSlides)
                 res.fold(
                     onSuccess = {
+                        notificationRepo?.sendFamilyNotification(
+                            familyId = family.id,
+                            recipientUids = family.memberUids,
+                            title = "Kapsul Waktu Baru Alshamira 🎁",
+                            body = "${member.displayName} menyegel \"$title\" (buka $targetAgeLabel).",
+                            moduleKey = "time_capsule",
+                            senderName = member.displayName
+                        )
+                        if (unlockAtMillis > System.currentTimeMillis()) {
+                            FamilyAlarmManager.scheduleAlarmAt(
+                                context = context,
+                                alarmId = ("cap_${title}_${unlockAtMillis}").hashCode(),
+                                triggerAtMillis = unlockAtMillis,
+                                title = "Kapsul Waktu Alshamira Terbuka ✨",
+                                body = "Surat \"$title\" siap dibuka bersama Bunda & Ayah!",
+                                toneMode = AlarmToneMode.GENTLE_CHIME,
+                                targetRoute = "time_capsule"
+                            )
+                        }
                         _message.value = "Kapsul waktu berhasil disegel & tersimpan permanen di Cloud!"
                         onSuccess()
                     },
@@ -333,6 +356,14 @@ class TimeCapsuleAndVoiceViewModel(
                 val res = repository.addBabyVoiceMemory(memory)
                 res.fold(
                     onSuccess = {
+                        notificationRepo?.sendFamilyNotification(
+                            familyId = family.id,
+                            recipientUids = family.memberUids,
+                            title = "Rekaman Suara Alshamira Baru 🎙️",
+                            body = "${member.displayName} mengabadikan \"$title\".",
+                            moduleKey = "baby_journal",
+                            senderName = member.displayName
+                        )
                         _message.value = "Rekaman suara Alshamira tersimpan di Cloud!"
                         onSuccess()
                     },

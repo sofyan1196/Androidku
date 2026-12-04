@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.appPreferencesDataStore by preferencesDataStore(name = "our_little_home_prefs")
 
@@ -29,6 +31,13 @@ enum class AlarmToneMode(val labelId: String) {
     GENTLE_CHIME("Notifikasi Lembut")
 }
 
+enum class NotificationCategory {
+    COUPLE_CHAT,
+    MISS_YOU_AND_DATE,
+    LOVE_AND_CAPSULE,
+    ALSHAMIRA_UPDATES
+}
+
 data class UserAppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePalette: ThemePalette = ThemePalette.BLUSH,
@@ -37,8 +46,129 @@ data class UserAppPreferences(
     val dailyRoutineAlarmEnabled: Boolean = false,
     val dailyRoutineHour: Int = 7,
     val dailyRoutineMinute: Int = 30,
-    val customHeroPhotoPaths: List<String> = emptyList()
+    val customHeroPhotoPaths: List<String> = emptyList(),
+    val notifCoupleChatEnabled: Boolean = true,
+    val notifMissYouAndDateEnabled: Boolean = true,
+    val notifLoveAndCapsuleEnabled: Boolean = true,
+    val notifAlshamiraUpdatesEnabled: Boolean = true
 )
+
+object ActiveChatScreenState {
+    @Volatile
+    var isAppInForeground: Boolean = false
+
+    @Volatile
+    var currentRoute: String? = null
+
+    fun isViewingCoupleChat(): Boolean =
+        isAppInForeground && currentRoute == "couple_chat"
+
+    fun isViewingRoute(route: String): Boolean =
+        isAppInForeground && currentRoute == route
+}
+
+data class CachedChatNotifLine(
+    val senderName: String,
+    val text: String,
+    val timestampMillis: Long
+)
+
+class FamilyNotificationTracker(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "olh_notif_tracker",
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun hasNotified(eventKey: String): Boolean {
+        if (eventKey.isBlank()) return false
+        val set = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet()) ?: emptySet()
+        return eventKey in set
+    }
+
+    @Synchronized
+    fun markNotified(eventKey: String) {
+        if (eventKey.isBlank()) return
+        val current = (prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet()) ?: emptySet()).toMutableList()
+        if (eventKey in current) return
+        current.add(eventKey)
+        val trimmed = if (current.size > 200) current.takeLast(160) else current
+        prefs.edit().putStringSet(KEY_NOTIFIED_IDS, trimmed.toSet()).apply()
+    }
+
+    @Synchronized
+    fun getLastChatSeenMillis(uid: String): Long =
+        prefs.getLong("${KEY_LAST_CHAT_MS}_$uid", 0L)
+
+    @Synchronized
+    fun updateLastChatSeenMillis(uid: String, millis: Long) {
+        val prev = getLastChatSeenMillis(uid)
+        if (millis > prev) {
+            prefs.edit().putLong("${KEY_LAST_CHAT_MS}_$uid", millis).apply()
+        }
+    }
+
+    @Synchronized
+    fun getLastMissYouMillis(uid: String): Long =
+        prefs.getLong("${KEY_LAST_MISS_MS}_$uid", 0L)
+
+    @Synchronized
+    fun updateLastMissYouMillis(uid: String, millis: Long) {
+        val prev = getLastMissYouMillis(uid)
+        if (millis > prev) {
+            prefs.edit().putLong("${KEY_LAST_MISS_MS}_$uid", millis).apply()
+        }
+    }
+
+    @Synchronized
+    fun appendAndGetRecentChatLines(
+        senderName: String,
+        text: String,
+        timestampMillis: Long
+    ): List<CachedChatNotifLine> {
+        val raw = prefs.getString(KEY_CHAT_LINES_JSON, "[]") ?: "[]"
+        val list = mutableListOf<CachedChatNotifLine>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                list.add(
+                    CachedChatNotifLine(
+                        senderName = obj.optString("s", "Pasangan"),
+                        text = obj.optString("t", ""),
+                        timestampMillis = obj.optLong("ts", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+        list.add(CachedChatNotifLine(senderName, text, timestampMillis))
+        val trimmed = list.takeLast(8)
+        val outArr = JSONArray()
+        trimmed.forEach { item ->
+            outArr.put(
+                JSONObject().apply {
+                    put("s", item.senderName)
+                    put("t", item.text)
+                    put("ts", item.timestampMillis)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CHAT_LINES_JSON, outArr.toString()).apply()
+        return trimmed
+    }
+
+    @Synchronized
+    fun clearRecentChatLines() {
+        prefs.edit().remove(KEY_CHAT_LINES_JSON).apply()
+    }
+
+    companion object {
+        private const val KEY_NOTIFIED_IDS = "notified_ids"
+        private const val KEY_LAST_CHAT_MS = "last_chat_ms"
+        private const val KEY_LAST_MISS_MS = "last_miss_ms"
+        private const val KEY_CHAT_LINES_JSON = "chat_lines_json"
+    }
+}
 
 class AppPreferencesRepository(private val context: Context) {
 
@@ -51,6 +181,10 @@ class AppPreferencesRepository(private val context: Context) {
         val DAILY_ALARM_HOUR = intPreferencesKey("daily_alarm_hour")
         val DAILY_ALARM_MINUTE = intPreferencesKey("daily_alarm_minute")
         val CUSTOM_HERO_PHOTOS = stringPreferencesKey("custom_hero_photos")
+        val NOTIF_COUPLE_CHAT = booleanPreferencesKey("notif_couple_chat")
+        val NOTIF_MISS_YOU_DATE = booleanPreferencesKey("notif_miss_you_date")
+        val NOTIF_LOVE_CAPSULE = booleanPreferencesKey("notif_love_capsule")
+        val NOTIF_ALSHAMIRA_UPDATES = booleanPreferencesKey("notif_alshamira_updates")
     }
 
     val preferencesFlow: Flow<UserAppPreferences> = context.appPreferencesDataStore.data.map { prefs ->
@@ -66,7 +200,11 @@ class AppPreferencesRepository(private val context: Context) {
                 ?.split("|")
                 ?.map { it.trim() }
                 ?.filter { it.isNotBlank() && java.io.File(it).exists() }
-                .orEmpty()
+                .orEmpty(),
+            notifCoupleChatEnabled = prefs[Keys.NOTIF_COUPLE_CHAT] ?: true,
+            notifMissYouAndDateEnabled = prefs[Keys.NOTIF_MISS_YOU_DATE] ?: true,
+            notifLoveAndCapsuleEnabled = prefs[Keys.NOTIF_LOVE_CAPSULE] ?: true,
+            notifAlshamiraUpdatesEnabled = prefs[Keys.NOTIF_ALSHAMIRA_UPDATES] ?: true
         )
     }
 
@@ -94,6 +232,17 @@ class AppPreferencesRepository(private val context: Context) {
             it[Keys.DAILY_ALARM_ENABLED] = enabled
             it[Keys.DAILY_ALARM_HOUR] = hour
             it[Keys.DAILY_ALARM_MINUTE] = minute
+        }
+    }
+
+    suspend fun setNotificationCategory(category: NotificationCategory, enabled: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            when (category) {
+                NotificationCategory.COUPLE_CHAT -> prefs[Keys.NOTIF_COUPLE_CHAT] = enabled
+                NotificationCategory.MISS_YOU_AND_DATE -> prefs[Keys.NOTIF_MISS_YOU_DATE] = enabled
+                NotificationCategory.LOVE_AND_CAPSULE -> prefs[Keys.NOTIF_LOVE_CAPSULE] = enabled
+                NotificationCategory.ALSHAMIRA_UPDATES -> prefs[Keys.NOTIF_ALSHAMIRA_UPDATES] = enabled
+            }
         }
     }
 

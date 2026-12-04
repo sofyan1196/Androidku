@@ -10,6 +10,7 @@
         "email": { "type": "string" },
         "photoUrl": { "type": "string" },
         "familyId": { "type": "string" },
+        "fcmTokens": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()" }
       },

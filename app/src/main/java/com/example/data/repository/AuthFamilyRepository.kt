@@ -78,6 +78,57 @@ class AuthFamilyRepository(
         }
     }
 
+    suspend fun registerFcmToken(uid: String, token: String): Result<Unit> {
+        val cleanToken = token.trim()
+        if (cleanToken.length !in 10..300) {
+            return Result.failure(IllegalArgumentException("Format token FCM tidak valid."))
+        }
+        val path = "users/$uid"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid) { "Identitas pengguna tidak sesuai." }
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val user = auth.currentUser
+                val safeName = user?.displayName?.trim()?.ifBlank { "Anggota Keluarga" }?.take(80)
+                    ?: "Anggota Keluarga"
+                val safeEmail = user?.email?.trim()?.ifBlank { "no-email@ourlittlehome.app" }?.take(120)
+                    ?: "no-email@ourlittlehome.app"
+                val payload = mapOf(
+                    "uid" to uid,
+                    "displayName" to safeName,
+                    "email" to safeEmail,
+                    "photoUrl" to user?.photoUrl?.toString()?.take(500),
+                    "fcmTokens" to listOf(cleanToken),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+            } else {
+                val existingTokens = (snap.get("fcmTokens") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.filter { it.length in 10..300 }
+                    ?: emptyList()
+                val merged = (listOf(cleanToken) + existingTokens).distinct().take(10)
+                if (merged != existingTokens) {
+                    docRef.update(
+                        mapOf(
+                            "fcmTokens" to merged,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeMyMembership(uid: String): Flow<FamilyMember?> {
         val path = "family_members/$uid"
         return db.collection("family_members").document(uid)

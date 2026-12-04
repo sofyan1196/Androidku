@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.UiState
 import com.example.data.local.AlarmToneMode
+import com.example.data.local.NotificationCategory
 import com.example.data.local.PendingUploadEntity
 import com.example.data.local.ThemeMode
 import com.example.data.local.ThemePalette
@@ -92,6 +94,7 @@ import com.example.data.model.FamilyInvite
 import com.example.data.model.FamilyMember
 import com.example.data.model.MemberRole
 import com.example.notifications.FamilyAlarmManager
+import com.example.notifications.FamilyChatNotificationManager
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ModuleTopBar
 import com.example.ui.components.SectionHeader
@@ -114,10 +117,12 @@ fun SettingsScreen(
     uploadQueue: List<PendingUploadEntity>,
     preferences: UserAppPreferences,
     shellViewModel: FamilyShellViewModel,
+    fcmTokenReady: Boolean = false,
     onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateThemePalette: (ThemePalette) -> Unit,
     onUpdateAlarmSettings: (Boolean, AlarmToneMode) -> Unit,
     onToggleDailyRoutineAlarm: (Boolean, Int, Int) -> Unit,
+    onUpdateNotificationCategory: (NotificationCategory, Boolean) -> Unit = { _, _ -> },
     onRemoveHeroPhoto: (String) -> Unit,
     onOpenCloudStorage: () -> Unit,
     onReplayDedication: () -> Unit,
@@ -126,6 +131,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var isPreviewPlaying by remember { mutableStateOf(false) }
+    var hasNotifPerm by remember {
+        mutableStateOf(FamilyAlarmManager.hasNotificationPermission(context))
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -136,6 +144,7 @@ fun SettingsScreen(
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotifPerm = granted
         if (granted) {
             FamilyAlarmManager.playPreviewTone(context, preferences.alarmToneMode)
             FamilyAlarmManager.triggerImmediateNotification(
@@ -146,6 +155,21 @@ fun SettingsScreen(
                 toneMode = preferences.alarmToneMode
             )
             isPreviewPlaying = true
+        }
+    }
+
+    val chatNotifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted
+        if (granted) {
+            val partnerDemoName = if (member.isAdmin) "Himmatul Amanah" else "Sofyan Hadi"
+            FamilyChatNotificationManager.showCoupleChatMessageNotification(
+                context = context,
+                senderName = partnerDemoName,
+                body = "Sayang, notifikasi Chat Berdua gaya WhatsApp sudah aktif! 💕",
+                isMissYou = false
+            )
         }
     }
 
@@ -246,6 +270,121 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("theme_palette_${palette.name.lowercase()}")
                             )
                         }
+                    }
+                }
+            }
+
+            // WhatsApp-Style Chat & Family Push Notification Settings
+            item {
+                SoftBlushCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MarkChatUnread,
+                                contentDescription = "Notifikasi Chat dan Keluarga",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Notifikasi Chat & Keluarga", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Muncul di layar kunci seperti WhatsApp & langsung buka Chat Berdua.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        StatusPill(
+                            label = when {
+                                !hasNotifPerm -> "Izin Belum Aktif"
+                                fcmTokenReady -> "Push Siap"
+                                else -> "Sinkron Aktif"
+                            },
+                            containerColor = if (hasNotifPerm) SoftSageContainer else MaterialTheme.colorScheme.errorContainer,
+                            contentColor = if (hasNotifPerm) SageSuccess else MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                chatNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_enable_notif_perm_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Izinkan Notifikasi Layar Kunci")
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    NotificationToggleRow(
+                        title = "Chat Berdua, Foto & Suara",
+                        subtitle = "Tampilkan pesan pasangan terbaru berkelompok seperti WhatsApp.",
+                        checked = preferences.notifCoupleChatEnabled,
+                        testTag = "settings_notif_chat_switch",
+                        onCheckedChange = { onUpdateNotificationCategory(NotificationCategory.COUPLE_CHAT, it) }
+                    )
+                    NotificationToggleRow(
+                        title = "Sinyal Rindu & Ajakan Kencan",
+                        subtitle = "Getar detak rindu & undangan kencan berdua dari pasangan.",
+                        checked = preferences.notifMissYouAndDateEnabled,
+                        testTag = "settings_notif_miss_date_switch",
+                        onCheckedChange = { onUpdateNotificationCategory(NotificationCategory.MISS_YOU_AND_DATE, it) }
+                    )
+                    NotificationToggleRow(
+                        title = "Love Corner & Kapsul Waktu",
+                        subtitle = "Catatan cinta baru & pengingat kapsul waktu Alshamira terbuka.",
+                        checked = preferences.notifLoveAndCapsuleEnabled,
+                        testTag = "settings_notif_love_capsule_switch",
+                        onCheckedChange = { onUpdateNotificationCategory(NotificationCategory.LOVE_AND_CAPSULE, it) }
+                    )
+                    NotificationToggleRow(
+                        title = "Vaksin & Kabar Alshamira",
+                        subtitle = "Jadwal imunisasi, tumbuh kembang, momen & catatan sehat.",
+                        checked = preferences.notifAlshamiraUpdatesEnabled,
+                        testTag = "settings_notif_alshamira_switch",
+                        onCheckedChange = { onUpdateNotificationCategory(NotificationCategory.ALSHAMIRA_UPDATES, it) }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !FamilyAlarmManager.hasNotificationPermission(context)
+                            ) {
+                                chatNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val partnerDemoName = if (member.isAdmin) "Himmatul Amanah" else "Sofyan Hadi"
+                                FamilyChatNotificationManager.showCoupleChatMessageNotification(
+                                    context = context,
+                                    senderName = partnerDemoName,
+                                    body = "Sayang, notifikasi Chat Berdua gaya WhatsApp sudah aktif! 💕",
+                                    isMissYou = false
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_test_chat_notif_button")
+                    ) {
+                        Icon(Icons.Filled.MarkChatUnread, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tes Notif Chat Berdua")
                     }
                 }
             }
@@ -988,9 +1127,42 @@ fun CloudStorageScreen(
 }
 
 @Composable
+private fun NotificationToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
 fun NotificationsDialog(
     notificationsState: UiState<List<AppNotification>>,
     onMarkRead: (String) -> Unit,
+    onOpenModule: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val list = (notificationsState as? UiState.Success)?.data.orEmpty()
@@ -1005,18 +1177,24 @@ fun NotificationsDialog(
                 )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(list.take(10), key = { it.id }) { notif ->
+                    items(list.take(15), key = { it.id }) { notif ->
                         SoftBlushCard(
                             onClick = {
                                 if (notif.readStatus == "UNREAD") onMarkRead(notif.id)
+                                onOpenModule(notif.moduleKey)
                             }
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(notif.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    notif.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (notif.readStatus == "UNREAD") {
+                                    Spacer(Modifier.width(6.dp))
                                     StatusPill(label = "Baru")
                                 }
                             }

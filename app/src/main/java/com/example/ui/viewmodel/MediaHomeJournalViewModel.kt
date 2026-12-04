@@ -414,8 +414,10 @@ class MediaHomeJournalViewModel(
                     familyId = familyId,
                     recipientUids = memberUids,
                     title = "Pesan baru di Love Corner",
-                    body = "$senderName mengirim catatan penuh kasih.",
-                    moduleKey = "love_corner"
+                    body = "$senderName: ${message.trim().take(120)}",
+                    moduleKey = "love_corner",
+                    senderName = senderName,
+                    messageType = "LOVE_NOTE"
                 )
             }
             _message.value = res.fold(
@@ -463,13 +465,15 @@ class MediaHomeJournalViewModel(
                 )
             )
             if (res.isSuccess) {
-                val preview = message.trim().take(80)
+                val preview = message.trim().take(120)
                 repository.sendFamilyNotification(
                     familyId = familyId,
                     recipientUids = memberUids,
-                    title = "Pesan manis dari $senderName 💕",
+                    title = "Pesan dari $senderName 💕",
                     body = preview,
-                    moduleKey = "couple_chat"
+                    moduleKey = "couple_chat",
+                    senderName = senderName,
+                    messageType = messageType.name
                 )
             } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pesan.")
@@ -539,8 +543,10 @@ class MediaHomeJournalViewModel(
                     familyId = family.id,
                     recipientUids = family.memberUids,
                     title = "${member.displayName} mengirim foto 📷",
-                    body = cleanCaption.take(80),
-                    moduleKey = "couple_chat"
+                    body = "📷 $cleanCaption".take(120),
+                    moduleKey = "couple_chat",
+                    senderName = member.displayName,
+                    messageType = ChatMessageType.PHOTO.name
                 )
             } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim foto.")
@@ -625,8 +631,10 @@ class MediaHomeJournalViewModel(
                     familyId = family.id,
                     recipientUids = family.memberUids,
                     title = "${member.displayName} mengirim pesan suara 🎙️",
-                    body = "Durasi $durationText — ketuk untuk mendengarkan.",
-                    moduleKey = "couple_chat"
+                    body = "🎙️ Pesan suara ($durationText) — ketuk untuk mendengarkan.",
+                    moduleKey = "couple_chat",
+                    senderName = member.displayName,
+                    messageType = ChatMessageType.VOICE.name
                 )
             } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pesan suara.")
@@ -695,8 +703,10 @@ class MediaHomeJournalViewModel(
                     familyId = family.id,
                     recipientUids = family.memberUids,
                     title = "Ajakan Kencan dari ${member.displayName} 💌",
-                    body = "$cleanTitle • $cleanSchedule",
-                    moduleKey = "couple_chat"
+                    body = "💌 $cleanTitle • $cleanSchedule",
+                    moduleKey = "date_invite",
+                    senderName = member.displayName,
+                    messageType = ChatMessageType.DATE_INVITE.name
                 )
             } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim ajakan kencan.")
@@ -707,12 +717,28 @@ class MediaHomeJournalViewModel(
     fun respondDateInvite(
         chatId: String,
         accept: Boolean,
-        responderName: String
+        responderName: String,
+        family: Family? = null
     ) {
         viewModelScope.launch {
             val status = if (accept) "ACCEPTED" else "RESCHEDULE"
             val res = repository.respondCoupleDateInvite(chatId, status, responderName)
-            if (res.isFailure) {
+            if (res.isSuccess && family != null) {
+                val replyText = if (accept) {
+                    "$responderName menyetujui ajakan kencanmu! 💕"
+                } else {
+                    "$responderName mengajak cari jadwal lain untuk kencan berdua."
+                }
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "Respons Ajakan Kencan 💌",
+                    body = replyText,
+                    moduleKey = "date_invite",
+                    senderName = responderName,
+                    messageType = ChatMessageType.DATE_INVITE.name
+                )
+            } else if (res.isFailure) {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal merespons ajakan kencan.")
             }
         }
@@ -725,6 +751,7 @@ class MediaHomeJournalViewModel(
         question: String
     ) {
         viewModelScope.launch {
+            val cleanQuestion = question.trim()
             val res = repository.sendCoupleChat(
                 CoupleChatMessage(
                     familyId = family.id,
@@ -732,12 +759,22 @@ class MediaHomeJournalViewModel(
                     memberUids = family.memberUids,
                     senderName = member.displayName,
                     senderRoleLabel = roleLabel,
-                    message = question.trim(),
+                    message = cleanQuestion,
                     messageType = ChatMessageType.DAILY_QUESTION.name,
                     sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L)
                 )
             )
-            if (res.isFailure) {
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "Pertanyaan Harian dari ${member.displayName} 💬",
+                    body = cleanQuestion.take(120),
+                    moduleKey = "couple_chat",
+                    senderName = member.displayName,
+                    messageType = ChatMessageType.DAILY_QUESTION.name
+                )
+            } else {
                 _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim pertanyaan harian.")
             }
         }
@@ -787,7 +824,9 @@ class MediaHomeJournalViewModel(
                     recipientUids = family.memberUids,
                     title = "${member.displayName} mengirim rindu 💕",
                     body = "Ketuk untuk balas peluk hangat di Chat Berdua!",
-                    moduleKey = "couple_chat"
+                    moduleKey = "miss_you",
+                    senderName = member.displayName,
+                    messageType = "MISS_YOU"
                 )
             }
         }

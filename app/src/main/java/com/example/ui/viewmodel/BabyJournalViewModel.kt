@@ -20,6 +20,7 @@ import com.example.data.model.EmergencyContactCategory
 import com.example.data.model.MilestoneCategory
 import com.example.data.model.VaccineStatus
 import com.example.data.repository.BabyJournalRepository
+import com.example.data.repository.MediaHomeJournalRepository
 import com.example.notifications.FamilyAlarmManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,7 +33,8 @@ import kotlinx.coroutines.launch
 
 class BabyJournalViewModel(
     private val repository: BabyJournalRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val notificationRepo: MediaHomeJournalRepository? = null
 ) : ViewModel() {
 
     private val _message = MutableStateFlow<String?>(null)
@@ -161,6 +163,15 @@ class BabyJournalViewModel(
                     notes = notes
                 )
             )
+            if (res.isSuccess) {
+                notificationRepo?.sendFamilyNotification(
+                    familyId = familyId,
+                    recipientUids = memberUids,
+                    title = "Tumbuh Kembang Alshamira 📏",
+                    body = "BB ${weightKg} kg • TB ${heightCm} cm baru dicatat.",
+                    moduleKey = "baby_journal"
+                )
+            }
             _message.value = res.fold(
                 onSuccess = { "Catatan tumbuh kembang disimpan." },
                 onFailure = { friendlyIndonesianError(it, "Gagal menyimpan tumbuh kembang.") }
@@ -193,16 +204,26 @@ class BabyJournalViewModel(
                     clinicName = clinicName
                 )
             )
-            if (res.isSuccess && context != null && scheduledAtMillis > System.currentTimeMillis()) {
-                val reminderTime = (scheduledAtMillis - 86_400_000L).coerceAtLeast(System.currentTimeMillis() + 60_000L)
-                FamilyAlarmManager.scheduleAlarmAt(
-                    context = context,
-                    alarmId = ("vac_$vaccineName$doseLabel").hashCode(),
-                    triggerAtMillis = reminderTime,
-                    title = "Pengingat Imunisasi Alshamira",
-                    body = "Besok jadwal vaksin $vaccineName ($doseLabel) di ${clinicName.ifBlank { "Posyandu/Klinik" }}.",
-                    toneMode = toneMode
+            if (res.isSuccess) {
+                notificationRepo?.sendFamilyNotification(
+                    familyId = familyId,
+                    recipientUids = memberUids,
+                    title = "Jadwal Vaksin Alshamira 💉",
+                    body = "$vaccineName ($doseLabel) di ${clinicName.ifBlank { "Posyandu/Klinik" }}.",
+                    moduleKey = "baby_journal"
                 )
+                if (context != null && scheduledAtMillis > System.currentTimeMillis()) {
+                    val reminderTime = (scheduledAtMillis - 86_400_000L).coerceAtLeast(System.currentTimeMillis() + 60_000L)
+                    FamilyAlarmManager.scheduleAlarmAt(
+                        context = context,
+                        alarmId = ("vac_$vaccineName$doseLabel").hashCode(),
+                        triggerAtMillis = reminderTime,
+                        title = "Pengingat Imunisasi Alshamira",
+                        body = "Besok jadwal vaksin $vaccineName ($doseLabel) di ${clinicName.ifBlank { "Posyandu/Klinik" }}.",
+                        toneMode = toneMode,
+                        targetRoute = "baby_journal"
+                    )
+                }
             }
             _message.value = res.fold(
                 onSuccess = { "Jadwal vaksinasi & pengingat ditambahkan." },
@@ -309,6 +330,15 @@ class BabyJournalViewModel(
                     story = story
                 )
             )
+            if (res.isSuccess) {
+                notificationRepo?.sendFamilyNotification(
+                    familyId = familyId,
+                    recipientUids = memberUids,
+                    title = "Milestone Baru Alshamira 🌟",
+                    body = title.take(120),
+                    moduleKey = "baby_journal"
+                )
+            }
             _message.value = res.fold(
                 onSuccess = { "Milestone baru tercatat." },
                 onFailure = { friendlyIndonesianError(it, "Gagal menyimpan milestone.") }
@@ -380,6 +410,16 @@ class BabyJournalViewModel(
                     loggedAtMillis = System.currentTimeMillis()
                 )
             )
+            if (res.isSuccess) {
+                val detail = valueLabel.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                notificationRepo?.sendFamilyNotification(
+                    familyId = familyId,
+                    recipientUids = memberUids,
+                    title = "Catatan Kesehatan Alshamira 🩺",
+                    body = "$title$detail baru dicatat.",
+                    moduleKey = "baby_journal"
+                )
+            }
             _message.value = res.fold(
                 onSuccess = { "Catatan kesehatan Alshamira tersimpan." },
                 onFailure = { friendlyIndonesianError(it, "Gagal menyimpan catatan kesehatan.") }

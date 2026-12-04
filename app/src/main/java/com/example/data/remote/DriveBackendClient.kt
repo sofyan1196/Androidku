@@ -178,6 +178,37 @@ class DriveBackendClient {
             else throw IllegalStateException("Aktivasi keluarga di backend gagal (HTTP ${res.code()}).")
         }
 
+    suspend fun dispatchPushNotification(
+        familyId: String,
+        recipientUids: List<String>,
+        title: String,
+        body: String,
+        moduleKey: String,
+        senderName: String = "",
+        messageType: String = "",
+        notificationId: String = ""
+    ): Result<Unit> {
+        if (!isConfigured()) return Result.success(Unit)
+        return runBackendCall {
+            val res = createApi().dispatchPushNotification(
+                requireBearerToken(),
+                PushNotificationDispatchRequest(
+                    familyId = familyId,
+                    recipientUids = recipientUids,
+                    title = title,
+                    body = body,
+                    moduleKey = moduleKey,
+                    senderName = senderName,
+                    messageType = messageType,
+                    notificationId = notificationId
+                )
+            )
+            if (!res.isSuccessful) {
+                throw IllegalStateException("Relay push notification gagal (HTTP ${res.code()}).")
+            }
+        }
+    }
+
     suspend fun downloadMediaToCache(
         cacheFile: File,
         familyId: String,

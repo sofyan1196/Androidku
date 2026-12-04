@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,6 +129,8 @@ import com.example.ui.components.RomanticBurstKind
 import com.example.ui.components.RomanticParticleOverlay
 import com.example.ui.components.TypingDotsIndicator
 import com.example.ui.components.triggerHeartbeatVibration
+import com.example.notifications.FamilyAlarmManager
+import com.example.notifications.FamilyChatNotificationManager
 import com.example.ui.viewmodel.MediaHomeJournalViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -183,6 +187,20 @@ fun CoupleChatScreen(
     var replyTarget by remember { mutableStateOf<CoupleChatMessage?>(null) }
     var selectedMessageForMenu by remember { mutableStateOf<CoupleChatMessage?>(null) }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
+    var hasNotifPermission by remember {
+        mutableStateOf(FamilyAlarmManager.hasNotificationPermission(context))
+    }
+    var dismissNotifBanner by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
+
+    LaunchedEffect(Unit) {
+        FamilyChatNotificationManager.clearChatNotifications(context)
+    }
 
     // Festive particle state
     var burstTrigger by remember { mutableIntStateOf(0) }
@@ -307,13 +325,14 @@ fun CoupleChatScreen(
         }
     }
 
-    // Auto-mark incoming partner messages as read
+    // Auto-mark incoming partner messages as read & clear system tray chat badge
     LaunchedEffect(messages, member.uid) {
         val unreadPartnerIds = messages
             .filter { it.createdBy != member.uid && !it.readByPartner && it.id.isNotBlank() }
             .map { it.id }
         if (unreadPartnerIds.isNotEmpty()) {
             viewModel.markCoupleChatsRead(unreadPartnerIds)
+            FamilyChatNotificationManager.clearChatNotifications(context)
         }
     }
 
@@ -585,6 +604,56 @@ fun CoupleChatScreen(
                     }
                 }
 
+                // Notification Permission Prompt (Android 13+)
+                AnimatedVisibility(
+                    visible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !hasNotifPermission &&
+                        !dismissNotifBanner
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Aktifkan izin notifikasi agar chat pasangan muncul di layar kunci seperti WhatsApp.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("couple_chat_enable_notif_button")
+                            ) {
+                                Text("Aktifkan", style = MaterialTheme.typography.labelSmall)
+                            }
+                            IconButton(
+                                onClick = { dismissNotifBanner = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Tutup pengingat notifikasi",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Permission Feedback Notice
                 AnimatedVisibility(visible = permissionNotice != null) {
                     Surface(
@@ -750,7 +819,7 @@ fun CoupleChatScreen(
                                                 },
                                                 onOpenPhoto = { model -> fullscreenPhotoModel = model },
                                                 onRespondDateInvite = { chatId, accept ->
-                                                    viewModel.respondDateInvite(chatId, accept, member.displayName)
+                                                    viewModel.respondDateInvite(chatId, accept, member.displayName, family)
                                                     if (accept) {
                                                         burstKind = RomanticBurstKind.DATE_CELEBRATION
                                                         burstTrigger++

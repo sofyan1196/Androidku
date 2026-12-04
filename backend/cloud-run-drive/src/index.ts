@@ -934,6 +934,124 @@ app.delete(
   }
 );
 
+function resolveNotificationChannelId(moduleKey: string): string {
+  switch (moduleKey.toLowerCase()) {
+    case 'love_corner':
+    case 'time_capsule':
+      return 'family_love_capsule_v1';
+    case 'baby_journal':
+      return 'family_alshamira_updates_v1';
+    default:
+      return 'family_couple_chat_v1';
+  }
+}
+
+// 10. POST /notifications/push (Relay FCM instant push notification within verified family)
+app.post(
+  '/notifications/push',
+  requireFirebaseAuth,
+  (req, res, next) => requireFamilyMember(req, res, next, false),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const familyId = req.familyId!;
+      const callerUid = req.uid!;
+      const requestedTargets = Array.isArray(req.body?.recipientUids)
+        ? (req.body.recipientUids as unknown[])
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+        : [];
+      const title = String(req.body?.title || 'Our Little Home').slice(0, 120);
+      const body = String(req.body?.body || 'Ada kabar baru di rumah kita.').slice(0, 400);
+      const moduleKey = String(req.body?.moduleKey || 'couple_chat').slice(0, 40);
+      const senderName = String(req.body?.senderName || req.userName || 'Pasangan').slice(0, 80);
+      const messageType = String(req.body?.messageType || '').slice(0, 40);
+      const notificationId = String(req.body?.notificationId || `relay_${Date.now()}`).slice(0, 120);
+
+      const familySnap = await db.collection('families').doc(familyId).get();
+      const familyMembers = ((familySnap.get('memberUids') as string[]) || []).filter(Boolean);
+      const allowedSet = new Set(familyMembers);
+
+      const targets = (requestedTargets.length > 0 ? requestedTargets : familyMembers)
+        .filter((uid) => uid !== callerUid && allowedSet.has(uid));
+
+      if (targets.length === 0) {
+        res.json({ ok: true, sentCount: 0 });
+        return;
+      }
+
+      const tokenOwnerPairs: Array<{ uid: string; token: string }> = [];
+      for (const targetUid of targets) {
+        const userSnap = await db.collection('users').doc(targetUid).get();
+        const userTokens = ((userSnap.get('fcmTokens') as string[]) || []).filter(Boolean);
+        for (const t of userTokens) {
+          tokenOwnerPairs.push({ uid: targetUid, token: t });
+        }
+      }
+
+      const uniqueTokens = Array.from(new Set(tokenOwnerPairs.map((p) => p.token)));
+      if (uniqueTokens.length === 0) {
+        res.json({ ok: true, sentCount: 0 });
+        return;
+      }
+
+      const channelId = resolveNotificationChannelId(moduleKey);
+      const multicastRes = await admin.messaging().sendEachForMulticast({
+        tokens: uniqueTokens,
+        notification: { title, body },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId,
+            sound: 'default',
+          },
+        },
+        data: {
+          moduleKey,
+          title,
+          body,
+          senderName,
+          messageType,
+          notificationId,
+        },
+      });
+
+      // Clean up invalid/unregistered FCM tokens
+      const invalidTokens = new Set<string>();
+      multicastRes.responses.forEach((resp, idx) => {
+        const code = resp.error?.code;
+        if (
+          code === 'messaging/registration-token-not-registered' ||
+          code === 'messaging/invalid-registration-token'
+        ) {
+          invalidTokens.add(uniqueTokens[idx]);
+        }
+      });
+
+      if (invalidTokens.size > 0) {
+        const affectedUids = Array.from(
+          new Set(tokenOwnerPairs.filter((p) => invalidTokens.has(p.token)).map((p) => p.uid))
+        );
+        for (const uid of affectedUids) {
+          const tokensToRemove = tokenOwnerPairs
+            .filter((p) => p.uid === uid && invalidTokens.has(p.token))
+            .map((p) => p.token);
+          if (tokensToRemove.length > 0) {
+            await db.collection('users').doc(uid).update({
+              fcmTokens: FieldValue.arrayRemove(...tokensToRemove),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      res.json({ ok: true, sentCount: multicastRes.successCount });
+    } catch (err: any) {
+      console.error('Push relay error:', err);
+      res.status(500).json({ error: err?.message || 'Gagal mengirim push notification.' });
+    }
+  }
+);
+
 const PORT = Number(process.env.PORT || 7860);
 if (!process.env.VERCEL) {
   app.listen(PORT, '0.0.0.0', () => {

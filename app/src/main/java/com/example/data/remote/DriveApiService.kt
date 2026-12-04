@@ -115,4 +115,22 @@ interface DriveApiService {
         @Header("Authorization") bearerToken: String,
         @Body request: FamilyBootstrapRequest
     ): Response<FamilyBootstrapResponse>
+
+    @POST("notifications/push")
+    suspend fun dispatchPushNotification(
+        @Header("Authorization") bearerToken: String,
+        @Body request: PushNotificationDispatchRequest
+    ): Response<Unit>
 }
+
+@JsonClass(generateAdapter = true)
+data class PushNotificationDispatchRequest(
+    val familyId: String,
+    val recipientUids: List<String>,
+    val title: String,
+    val body: String,
+    val moduleKey: String,
+    val senderName: String = "",
+    val messageType: String = "",
+    val notificationId: String = ""
+)

@@ -17,6 +17,7 @@ import com.example.data.model.ShoppingItem
 import com.example.data.model.ShoppingList
 import com.example.data.model.ShoppingListStatus
 import com.example.data.model.WeeklyMealPlan
+import com.example.data.remote.DriveBackendClient
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -33,7 +34,8 @@ import kotlinx.coroutines.tasks.await
 
 class MediaHomeJournalRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val driveBackend: DriveBackendClient? = null
 ) {
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -678,11 +680,17 @@ class MediaHomeJournalRepository(
         recipientUids: List<String>,
         title: String,
         body: String,
-        moduleKey: String
+        moduleKey: String,
+        senderName: String = "",
+        messageType: String = ""
     ): Result<Unit> {
         return try {
             val uid = requireUserId()
-            for (recipient in recipientUids.distinct().filter { it != uid }) {
+            val targets = recipientUids.distinct().filter { it != uid }
+            var firstDocId = ""
+            for (recipient in targets) {
+                val docRef = db.collection("notifications").document()
+                if (firstDocId.isBlank()) firstDocId = docRef.id
                 val notification = AppNotification(
                     familyId = familyId,
                     createdBy = uid,
@@ -692,7 +700,22 @@ class MediaHomeJournalRepository(
                     moduleKey = moduleKey.take(40),
                     readStatus = "UNREAD"
                 )
-                db.collection("notifications").document().set(notification.toCreateMap()).await()
+                docRef.set(notification.toCreateMap()).await()
+            }
+            val relayClient = driveBackend
+            if (targets.isNotEmpty() && relayClient != null && relayClient.isConfigured()) {
+                runCatching {
+                    relayClient.dispatchPushNotification(
+                        familyId = familyId,
+                        recipientUids = targets,
+                        title = title.take(120),
+                        body = body.take(400),
+                        moduleKey = moduleKey.take(40),
+                        senderName = senderName.take(80),
+                        messageType = messageType.take(40),
+                        notificationId = firstDocId
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

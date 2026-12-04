@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -116,6 +119,7 @@ import com.example.data.model.PlannerTask
 import com.example.data.model.TaskStatus
 import com.example.data.model.TransactionType
 import com.example.data.model.VaccineStatus
+import com.example.notifications.FamilyAlarmManager
 import com.example.ui.components.AddSpecialMomentDialog
 import com.example.ui.components.AnimatedEntranceItem
 import com.example.ui.components.AnimatedSpecialCountdownSection
@@ -217,6 +221,16 @@ fun DashboardScreen(
     val openTasksCount = tasks.count { it.status != TaskStatus.SELESAI.name }
 
     var showAddCountdownDialog by remember { mutableStateOf(false) }
+    var hasNotifPermission by remember {
+        mutableStateOf(FamilyAlarmManager.hasNotificationPermission(context))
+    }
+    var dismissNotifCard by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
 
     val heroPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -364,6 +378,66 @@ fun DashboardScreen(
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !hasNotifPermission &&
+                !dismissNotifCard
+            ) {
+                item {
+                    SoftBlushCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_notif_permission_card"),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "Aktifkan Notifikasi",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Notifikasi Chat Berdua Seperti WhatsApp",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Izinkan notifikasi agar pesan, sinyal rindu, dan kabar Alshamira langsung muncul di layar kunci.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { dismissNotifCard = true },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Nanti")
+                            }
+                            Button(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("dashboard_enable_notif_button")
+                            ) {
+                                Text("Aktifkan Notifikasi")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Real Family Photos Carousel Banner
             item {
                 AnimatedEntranceItem(index = 0) {

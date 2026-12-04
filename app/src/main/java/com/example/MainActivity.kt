@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -40,10 +41,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,7 +59,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -70,10 +76,15 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
 import com.example.core.FirestoreProvider
 import com.example.core.UiState
+import com.example.data.local.ActiveChatScreenState
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferencesRepository
+import com.example.data.local.FamilyNotificationTracker
+import com.example.data.local.NotificationCategory
 import com.example.data.local.ThemeMode
+import com.example.data.local.ThemePalette
 import com.example.data.local.UserAppPreferences
+import com.example.data.model.ChatMessageType
 import com.example.data.model.EventCategory
 import com.example.data.model.Family
 import com.example.data.model.FamilyMember
@@ -84,6 +95,8 @@ import com.example.data.repository.MediaHomeJournalRepository
 import com.example.data.repository.PlannerFinanceRepository
 import com.example.data.repository.TimeCapsuleAndVoiceRepository
 import com.example.notifications.FamilyAlarmManager
+import com.example.notifications.FamilyChatNotificationManager
+import com.example.worker.FamilySyncNotificationWorker
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.LoadingStateBox
 import com.example.ui.screens.AlshamiraRecapScreen
@@ -129,10 +142,13 @@ private data class BottomTabItem(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingTargetRoute by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         FamilyAlarmManager.ensureNotificationChannels(this)
+        extractTargetRoute(intent)
         setContent {
             val prefsRepo = remember { AppPreferencesRepository(applicationContext) }
             val preferences by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(
@@ -149,8 +165,14 @@ class MainActivity : ComponentActivity() {
                 themeMode = preferences.themeMode,
                 themePalette = preferences.themePalette
             ) {
-                var showSplash by remember { mutableStateOf(true) }
+                var showSplash by remember { mutableStateOf(pendingTargetRoute.isNullOrBlank()) }
                 var autoContinueSplash by remember { mutableStateOf(true) }
+
+                LaunchedEffect(pendingTargetRoute) {
+                    if (!pendingTargetRoute.isNullOrBlank()) {
+                        showSplash = false
+                    }
+                }
 
                 Crossfade(
                     targetState = showSplash,
@@ -167,6 +189,8 @@ class MainActivity : ComponentActivity() {
                             preferences = preferences,
                             prefsRepo = prefsRepo,
                             isNightMode = isNightMode,
+                            pendingTargetRoute = pendingTargetRoute,
+                            onConsumeTargetRoute = { pendingTargetRoute = null },
                             onReplayDedication = {
                                 autoContinueSplash = false
                                 showSplash = true
@@ -177,6 +201,20 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractTargetRoute(intent)
+    }
+
+    private fun extractTargetRoute(intent: Intent?) {
+        val route = intent?.getStringExtra(FamilyAlarmManager.EXTRA_TARGET_ROUTE)
+            ?.takeIf { it.isNotBlank() }
+        if (route != null) {
+            pendingTargetRoute = route
+        }
+    }
 }
 
 @Composable
@@ -185,6 +223,8 @@ fun OurLittleHomeRoot(
     preferences: UserAppPreferences = UserAppPreferences(),
     prefsRepo: AppPreferencesRepository? = null,
     isNightMode: Boolean = isSystemInDarkTheme(),
+    pendingTargetRoute: String? = null,
+    onConsumeTargetRoute: () -> Unit = {},
     onReplayDedication: () -> Unit = {}
 ) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -201,6 +241,8 @@ fun OurLittleHomeRoot(
                 preferences = preferences,
                 prefsRepo = prefsRepo,
                 isNightMode = isNightMode,
+                pendingTargetRoute = pendingTargetRoute,
+                onConsumeTargetRoute = onConsumeTargetRoute,
                 onReplayDedication = onReplayDedication
             )
         }
@@ -215,6 +257,8 @@ private fun AuthenticatedFamilyApp(
     preferences: UserAppPreferences,
     prefsRepo: AppPreferencesRepository?,
     isNightMode: Boolean,
+    pendingTargetRoute: String?,
+    onConsumeTargetRoute: () -> Unit,
     onReplayDedication: () -> Unit
 ) {
     val context = LocalContext.current
@@ -228,11 +272,12 @@ private fun AuthenticatedFamilyApp(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirestoreProvider.getDatabase(app)
                 val dao = AppDatabase.getInstance(app).pendingUploadDao()
+                val driveClient = DriveBackendClient()
                 FamilyShellViewModel(
                     authFamilyRepo = AuthFamilyRepository(db),
-                    mediaHomeRepo = MediaHomeJournalRepository(db),
+                    mediaHomeRepo = MediaHomeJournalRepository(db, driveBackend = driveClient),
                     pendingUploadDao = dao,
-                    driveBackend = DriveBackendClient(),
+                    driveBackend = driveClient,
                     currentUserId = currentUserId
                 )
             }
@@ -293,6 +338,8 @@ private fun AuthenticatedFamilyApp(
                         prefsRepo = prefsRepo,
                         isNightMode = isNightMode,
                         shellViewModel = shellViewModel,
+                        pendingTargetRoute = pendingTargetRoute,
+                        onConsumeTargetRoute = onConsumeTargetRoute,
                         onReplayDedication = onReplayDedication,
                         onSignOut = onSignOutClick
                     )
@@ -311,6 +358,8 @@ private fun MainFamilyNavigationHost(
     prefsRepo: AppPreferencesRepository?,
     isNightMode: Boolean,
     shellViewModel: FamilyShellViewModel,
+    pendingTargetRoute: String?,
+    onConsumeTargetRoute: () -> Unit,
     onReplayDedication: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -333,7 +382,12 @@ private fun MainFamilyNavigationHost(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirestoreProvider.getDatabase(app)
-                BabyJournalViewModel(BabyJournalRepository(db), currentUserId)
+                val mediaNotifRepo = MediaHomeJournalRepository(db, driveBackend = DriveBackendClient())
+                BabyJournalViewModel(
+                    repository = BabyJournalRepository(db),
+                    currentUserId = currentUserId,
+                    notificationRepo = mediaNotifRepo
+                )
             }
         }
     )
@@ -345,10 +399,11 @@ private fun MainFamilyNavigationHost(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirestoreProvider.getDatabase(app)
                 val dao = AppDatabase.getInstance(app).pendingUploadDao()
+                val driveClient = DriveBackendClient()
                 MediaHomeJournalViewModel(
-                    repository = MediaHomeJournalRepository(db),
+                    repository = MediaHomeJournalRepository(db, driveBackend = driveClient),
                     pendingUploadDao = dao,
-                    driveBackend = DriveBackendClient(),
+                    driveBackend = driveClient,
                     currentUserId = currentUserId
                 )
             }
@@ -361,10 +416,12 @@ private fun MainFamilyNavigationHost(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirestoreProvider.getDatabase(app)
+                val driveClient = DriveBackendClient()
                 TimeCapsuleAndVoiceViewModel(
                     repository = TimeCapsuleAndVoiceRepository(db),
-                    driveBackend = DriveBackendClient(),
-                    currentUserId = currentUserId
+                    driveBackend = driveClient,
+                    currentUserId = currentUserId,
+                    notificationRepo = MediaHomeJournalRepository(db, driveBackend = driveClient)
                 )
             }
         }
@@ -407,6 +464,7 @@ private fun MainFamilyNavigationHost(
     val uploadQueue by shellViewModel.uploadQueue.collectAsStateWithLifecycle()
     val driveState by shellViewModel.driveState.collectAsStateWithLifecycle()
     val unreadNotifs by shellViewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
+    val fcmTokenReady by shellViewModel.fcmTokenReady.collectAsStateWithLifecycle()
 
     val shellMsg by shellViewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pfMsg by plannerFinanceVm.message.collectAsStateWithLifecycle()
@@ -467,6 +525,201 @@ private fun MainFamilyNavigationHost(
             }
         } else {
             navController.navigate(target.route) { launchSingleTop = true }
+        }
+    }
+
+    // Periodic hybrid sync + foreground/background & active-route notification suppression
+    LaunchedEffect(currentUserId) {
+        FamilySyncNotificationWorker.enqueuePeriodic(context)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    ActiveChatScreenState.isAppInForeground = true
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    ActiveChatScreenState.isAppInForeground = false
+                    FamilySyncNotificationWorker.enqueueImmediate(context)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ActiveChatScreenState.isAppInForeground = false
+        }
+    }
+
+    DisposableEffect(currentRoute) {
+        ActiveChatScreenState.currentRoute = currentRoute
+        if (currentRoute == AppRoute.COUPLE_CHAT.route) {
+            FamilyChatNotificationManager.clearChatNotifications(context)
+        }
+        onDispose { }
+    }
+
+    LaunchedEffect(currentRoute, notificationsState) {
+        if (currentRoute == AppRoute.COUPLE_CHAT.route) {
+            val unreadChatNotifs = (notificationsState as? UiState.Success)?.data.orEmpty()
+                .filter {
+                    it.readStatus == "UNREAD" &&
+                        (it.moduleKey.equals("couple_chat", ignoreCase = true) ||
+                            it.moduleKey.equals("miss_you", ignoreCase = true) ||
+                            it.moduleKey.equals("date_invite", ignoreCase = true))
+                }
+            unreadChatNotifs.forEach { n -> mediaHomeVm.markNotificationRead(n.id) }
+        }
+    }
+
+    LaunchedEffect(pendingTargetRoute) {
+        val requested = pendingTargetRoute?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val mappedRoute = FamilyChatNotificationManager.resolveTargetRoute(requested)
+        val target = AppRoute.entries.firstOrNull { it.route.equals(requested, ignoreCase = true) }
+            ?: AppRoute.entries.firstOrNull { it.route.equals(mappedRoute, ignoreCase = true) }
+            ?: AppRoute.COUPLE_CHAT
+        navigateTo(target)
+        onConsumeTargetRoute()
+    }
+
+    // Live App Tray Bridge: emit WhatsApp-style tray banners immediately when app is open on another screen or backgrounded
+    val notifTracker = remember(context) { FamilyNotificationTracker(context) }
+    var chatBridgeSeeded by remember(currentUserId) { mutableStateOf(false) }
+    var knownChatIds by remember(currentUserId) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(coupleChatsState, preferences) {
+        val list = (coupleChatsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (!chatBridgeSeeded) {
+            knownChatIds = list.map { it.id }.toSet()
+            list.lastOrNull()?.let { notifTracker.updateLastChatSeenMillis(currentUserId, it.sentAtMillis) }
+            chatBridgeSeeded = true
+            return@LaunchedEffect
+        }
+        val incoming = list.filter {
+            it.id.isNotBlank() &&
+                it.id !in knownChatIds &&
+                it.createdBy != currentUserId &&
+                !it.readByPartner
+        }
+        knownChatIds = knownChatIds + list.map { it.id }
+        for (chat in incoming) {
+            val key = "chat_${chat.id}"
+            val enabled = FamilyChatNotificationManager.isCategoryEnabled(
+                prefs = preferences,
+                moduleKey = "couple_chat",
+                messageType = chat.messageType
+            )
+            notifTracker.markNotified(key)
+            notifTracker.updateLastChatSeenMillis(currentUserId, chat.sentAtMillis)
+            if (enabled && !ActiveChatScreenState.isViewingCoupleChat()) {
+                val preview = when (chat.messageType) {
+                    ChatMessageType.PHOTO.name -> "📷 Mengirim foto: ${chat.message}"
+                    ChatMessageType.VOICE.name -> "🎙️ ${chat.message}"
+                    ChatMessageType.DATE_INVITE.name -> "💌 Ajakan Kencan: ${chat.inviteTitle ?: chat.message}"
+                    ChatMessageType.DAILY_QUESTION.name -> "💬 Tanya Harian: ${chat.message}"
+                    else -> chat.message
+                }
+                FamilyChatNotificationManager.showCoupleChatMessageNotification(
+                    context = context,
+                    senderName = chat.senderName.ifBlank { "Pasangan" },
+                    body = preview,
+                    timestampMillis = chat.sentAtMillis,
+                    isMissYou = false
+                )
+            }
+        }
+    }
+
+    var missYouSeeded by remember(currentUserId) { mutableStateOf(false) }
+    var lastBridgeMissYouMs by remember(currentUserId) { mutableLongStateOf(0L) }
+    LaunchedEffect(couplePresenceState, preferences) {
+        val presences = (couplePresenceState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val partner = presences.firstOrNull { it.uid != currentUserId } ?: return@LaunchedEffect
+        val pulseTs = partner.missYouPulseAtMillis
+        if (!missYouSeeded) {
+            lastBridgeMissYouMs = pulseTs
+            if (pulseTs > 0L) notifTracker.updateLastMissYouMillis(currentUserId, pulseTs)
+            missYouSeeded = true
+            return@LaunchedEffect
+        }
+        if (pulseTs > lastBridgeMissYouMs) {
+            lastBridgeMissYouMs = pulseTs
+            val key = "miss_${partner.uid}_$pulseTs"
+            if (!notifTracker.hasNotified(key)) {
+                notifTracker.markNotified(key)
+                notifTracker.updateLastMissYouMillis(currentUserId, pulseTs)
+                if (preferences.notifMissYouAndDateEnabled && !ActiveChatScreenState.isViewingCoupleChat()) {
+                    val sender = partner.missYouSenderName?.takeIf { it.isNotBlank() }
+                        ?: partner.displayName.ifBlank { "Pasangan" }
+                    FamilyChatNotificationManager.showCoupleChatMessageNotification(
+                        context = context,
+                        senderName = sender,
+                        body = "Mengirim peluk hangat & sinyal kangen untukmu. Ketuk untuk balas!",
+                        timestampMillis = pulseTs,
+                        isMissYou = true
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(timeCapsulesState, preferences) {
+        val capsules = (timeCapsulesState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        for (capsule in capsules) {
+            if (capsule.openedByParents || capsule.unlockAtMillis > now) continue
+            val key = "capsule_unlock_${capsule.id}"
+            if (notifTracker.hasNotified(key)) continue
+            notifTracker.markNotified(key)
+            if (preferences.notifLoveAndCapsuleEnabled && !ActiveChatScreenState.isViewingRoute(AppRoute.TIME_CAPSULE.route)) {
+                FamilyChatNotificationManager.showFamilyEventNotification(
+                    context = context,
+                    eventKey = key,
+                    moduleKey = "time_capsule",
+                    title = "Kapsul Waktu Alshamira Terbuka ✨",
+                    body = "Surat \"${capsule.title}\" sudah waktunya dibuka bersama!"
+                )
+            }
+        }
+    }
+
+    var notifsSeeded by remember(currentUserId) { mutableStateOf(false) }
+    var knownNotifIds by remember(currentUserId) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(notificationsState, preferences) {
+        val list = (notificationsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (!notifsSeeded) {
+            knownNotifIds = list.map { it.id }.toSet()
+            notifsSeeded = true
+            return@LaunchedEffect
+        }
+        val incoming = list.filter {
+            it.id.isNotBlank() &&
+                it.id !in knownNotifIds &&
+                it.createdBy != currentUserId &&
+                it.readStatus == "UNREAD"
+        }
+        knownNotifIds = knownNotifIds + list.map { it.id }
+        for (item in incoming) {
+            // couple_chat & miss_you already trigger MessagingStyle/MissYou banners via chat & presence bridges
+            if (item.moduleKey.equals("couple_chat", ignoreCase = true) ||
+                item.moduleKey.equals("miss_you", ignoreCase = true)
+            ) {
+                continue
+            }
+            val key = "notif_${item.id}"
+            if (notifTracker.hasNotified(key)) continue
+            notifTracker.markNotified(key)
+            if (FamilyChatNotificationManager.isCategoryEnabled(preferences, item.moduleKey)) {
+                FamilyChatNotificationManager.showFamilyEventNotification(
+                    context = context,
+                    eventKey = key,
+                    moduleKey = item.moduleKey,
+                    title = item.title,
+                    body = item.body
+                )
+            }
         }
     }
 
@@ -685,6 +938,7 @@ private fun MainFamilyNavigationHost(
                     uploadQueue = uploadQueue,
                     preferences = preferences,
                     shellViewModel = shellViewModel,
+                    fcmTokenReady = fcmTokenReady,
                     onUpdateThemeMode = { mode ->
                         scope.launch { prefsRepo?.setThemeMode(mode) }
                     },
@@ -725,6 +979,9 @@ private fun MainFamilyNavigationHost(
                                 FamilyAlarmManager.cancelDailyRoutineAlarm(context)
                             }
                         }
+                    },
+                    onUpdateNotificationCategory = { category, enabled ->
+                        scope.launch { prefsRepo?.setNotificationCategory(category, enabled) }
                     },
                     onRemoveHeroPhoto = { path ->
                         scope.launch {
@@ -787,6 +1044,13 @@ private fun MainFamilyNavigationHost(
         NotificationsDialog(
             notificationsState = notificationsState,
             onMarkRead = { mediaHomeVm.markNotificationRead(it) },
+            onOpenModule = { moduleKey ->
+                val resolved = FamilyChatNotificationManager.resolveTargetRoute(moduleKey)
+                val target = AppRoute.entries.firstOrNull { it.route.equals(resolved, ignoreCase = true) }
+                    ?: AppRoute.DASHBOARD
+                navigateTo(target)
+                showNotifications = false
+            },
             onDismiss = { showNotifications = false }
         )
     }

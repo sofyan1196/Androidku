@@ -17,7 +17,9 @@ import com.example.data.repository.AuthFamilyRepository
 import com.example.data.repository.MediaHomeJournalRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +58,9 @@ class FamilyShellViewModel(
         DriveStorageUiState(backendConfigured = driveBackend.isConfigured())
     )
     val driveState: StateFlow<DriveStorageUiState> = _driveState.asStateFlow()
+
+    private val _fcmTokenReady = MutableStateFlow(false)
+    val fcmTokenReady: StateFlow<Boolean> = _fcmTokenReady.asStateFlow()
 
     val membershipState: StateFlow<UiState<FamilyMember?>> =
         authFamilyRepo.observeMyMembership(currentUserId)
@@ -118,6 +123,15 @@ class FamilyShellViewModel(
                 email = user.email ?: "",
                 photoUrl = user.photoUrl?.toString()
             )
+            runCatching {
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (!token.isNullOrBlank()) {
+                    val reg = authFamilyRepo.registerFcmToken(user.uid, token)
+                    _fcmTokenReady.value = reg.isSuccess
+                }
+            }.onFailure { err ->
+                Log.w("FamilyShellVM", "FCM token belum siap di perangkat ini", err)
+            }
         }
     }
 

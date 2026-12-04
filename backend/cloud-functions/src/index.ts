@@ -58,6 +58,18 @@ export const updateMemberRole = onCall(
  * Trigger otomatis saat dokumen baru masuk ke koleksi `notifications`
  * untuk mengirimkan push notification FCM ke anggota keluarga tujuan.
  */
+function resolveAndroidChannelId(moduleKey: string): string {
+  switch (moduleKey.toLowerCase()) {
+    case 'love_corner':
+    case 'time_capsule':
+      return 'family_love_capsule_v1';
+    case 'baby_journal':
+      return 'family_alshamira_updates_v1';
+    default:
+      return 'family_couple_chat_v1';
+  }
+}
+
 export const sendFamilyNotificationPush = onDocumentCreated(
   {
     document: 'notifications/{notificationId}',
@@ -68,11 +80,16 @@ export const sendFamilyNotificationPush = onDocumentCreated(
     const data = event.data?.data();
     if (!data) return;
 
-    const recipientUids = (data.recipientUids as string[]) || [];
+    const singleRecipient = typeof data.recipientUid === 'string' ? data.recipientUid.trim() : '';
+    const legacyRecipients = Array.isArray(data.recipientUids) ? (data.recipientUids as string[]) : [];
+    const recipientUids = Array.from(
+      new Set([singleRecipient, ...legacyRecipients].filter((uid) => Boolean(uid)))
+    );
+
     const createdBy = (data.createdBy as string) || '';
     const title = (data.title as string) || 'Our Little Home';
     const body = (data.body as string) || 'Ada pembaruan baru di rumah kita.';
-    const moduleKey = (data.moduleKey as string) || 'dashboard';
+    const moduleKey = (data.moduleKey as string) || 'couple_chat';
 
     const targets = recipientUids.filter((uid) => uid && uid !== createdBy);
     if (targets.length === 0) return;
@@ -84,12 +101,26 @@ export const sendFamilyNotificationPush = onDocumentCreated(
       tokens.push(...userTokens.filter(Boolean));
     }
 
-    if (tokens.length === 0) return;
+    const uniqueTokens = Array.from(new Set(tokens));
+    if (uniqueTokens.length === 0) return;
 
+    const channelId = resolveAndroidChannelId(moduleKey);
     await admin.messaging().sendEachForMulticast({
-      tokens: Array.from(new Set(tokens)),
+      tokens: uniqueTokens,
       notification: { title, body },
-      data: { moduleKey, notificationId: event.params.notificationId },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId,
+          sound: 'default',
+        },
+      },
+      data: {
+        moduleKey,
+        title,
+        body,
+        notificationId: event.params.notificationId,
+      },
     });
   }
 );

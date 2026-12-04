@@ -101,6 +101,27 @@ test("Users collection isolates PII to owner and rejects list queries", async ()
     })
   );
 
+  await assertSucceeds(
+    sofyanDb.collection("users").doc(SOFYAN_UID).update({
+      fcmTokens: ["fcm_token_sofyan_device_1234567890"],
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Reject invalid short/empty token or cross-user token tampering
+  await assertFails(
+    sofyanDb.collection("users").doc(SOFYAN_UID).update({
+      fcmTokens: ["short"],
+      updatedAt: pastTime(400),
+    })
+  );
+  await assertFails(
+    imaDb.collection("users").doc(SOFYAN_UID).update({
+      fcmTokens: ["hijacked_token_1234567890"],
+      updatedAt: pastTime(400),
+    })
+  );
+
   await assertFails(imaDb.collection("users").doc(SOFYAN_UID).get());
   await assertFails(sofyanDb.collection("users").get());
 });
@@ -766,10 +787,11 @@ test("Couple chat allows husband and wife to chat, reply, react, mark read, pin,
   );
   await assertFails(imaDb.collection("couple_chats").doc("chat_01").delete());
 
-  // Stranger is completely blocked
+  // Stranger is completely blocked from Sofyan/Ima couple chats
   await assertFails(strangerDb.collection("couple_chats").doc("chat_01").get());
+  await assertFails(strangerDb.collection("couple_chats").get());
   await assertFails(
-    strangerDb.collection("couple_chats").where("memberUids", "array-contains", STRANGER_UID).get()
+    strangerDb.collection("couple_chats").where("memberUids", "array-contains", SOFYAN_UID).get()
   );
 
   // Date invite creation and partner RSVP update
@@ -803,11 +825,11 @@ test("Couple chat allows husband and wife to chat, reply, react, mark read, pin,
 });
 
 test("Couple presence allows owner-only updates for mood, typing, and Miss You pulse while readable by partner", async () => {
-  await seedActiveFamily();
+  await seedFamilyWorkspace();
   const sofyanDb = testEnv.authenticatedContext(SOFYAN_UID).firestore();
   const imaDb = testEnv.authenticatedContext(IMA_UID).firestore();
   const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
-  const ts = serverTimestamp();
+  const ts = pastTime();
 
   const sofyanPresenceRef = sofyanDb.collection("couple_presence").doc(`${FAMILY_ID}_${SOFYAN_UID}`);
   await assertSucceeds(

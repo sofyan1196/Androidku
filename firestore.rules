@@ -78,7 +78,13 @@ service cloud.firestore {
              isValidTimestamp(incoming().updatedAt);
     }
 
-    // --- 1. USERS (Owner-only PII) ---
+    // --- 1. USERS (Owner-only PII + FCM push tokens) ---
+    function isValidFcmTokens(tokens) {
+      return tokens is list &&
+             tokens.size() <= 10 &&
+             (tokens.size() == 0 || (tokens[0] is string && tokens[0].size() >= 10 && tokens[0].size() <= 300));
+    }
+
     function isValidUserProfile(data) {
       return isValidId(data.uid) &&
              data.uid == request.auth.uid &&
@@ -86,6 +92,7 @@ service cloud.firestore {
              isValidString(data.email, 3, 120) &&
              (!('photoUrl' in data) || data.photoUrl == null || isValidString(data.photoUrl, 0, 500)) &&
              (!('familyId' in data) || data.familyId == null || isValidId(data.familyId)) &&
+             (!('fcmTokens' in data) || data.fcmTokens == null || isValidFcmTokens(data.fcmTokens)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -97,7 +104,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'familyId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'familyId', 'fcmTokens', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -105,7 +112,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'familyId', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'familyId', 'fcmTokens', 'updatedAt']);
       allow delete: if false;
     }
 
