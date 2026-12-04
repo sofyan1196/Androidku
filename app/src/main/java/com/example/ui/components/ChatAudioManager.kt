@@ -30,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
 import java.io.File
 
 class ChatAudioRecorder(private val context: Context) {
@@ -110,6 +113,8 @@ class ChatAudioPlayer {
         private set
     var durationMs by mutableIntStateOf(0)
         private set
+    var playbackSpeed by mutableFloatStateOf(1.0f)
+        private set
 
     fun togglePlay(chatId: String, audioFile: File) {
         if (activeChatId == chatId && player != null) {
@@ -118,6 +123,7 @@ class ChatAudioPlayer {
                 mp.pause()
                 isPlaying = false
             } else {
+                applySpeed(mp, playbackSpeed)
                 mp.start()
                 isPlaying = true
             }
@@ -132,6 +138,7 @@ class ChatAudioPlayer {
                     this@ChatAudioPlayer.isPlaying = false
                     this@ChatAudioPlayer.currentPositionMs = 0
                 }
+                applySpeed(this, playbackSpeed)
                 start()
             }
             player = mp
@@ -141,6 +148,35 @@ class ChatAudioPlayer {
             isPlaying = true
         }.onFailure {
             stop()
+        }
+    }
+
+    fun togglePlaybackSpeed(): Float {
+        val next = if (playbackSpeed < 1.3f) 1.5f else 1.0f
+        playbackSpeed = next
+        player?.let { mp ->
+            if (isPlaying) {
+                applySpeed(mp, next)
+            }
+        }
+        return next
+    }
+
+    fun seekToFraction(chatId: String, fraction: Float) {
+        if (activeChatId != chatId) return
+        val mp = player ?: return
+        val targetMs = (durationMs * fraction.coerceIn(0f, 1f)).toInt()
+        runCatching {
+            mp.seekTo(targetMs)
+            currentPositionMs = targetMs
+        }
+    }
+
+    private fun applySpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                mp.playbackParams = mp.playbackParams.setSpeed(speed)
+            }
         }
     }
 
@@ -170,7 +206,8 @@ fun AnimatedVoiceWaveform(
     progressFraction: Float,
     activeColor: Color,
     inactiveColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSeek: ((Float) -> Unit)? = null
 ) {
     val heights = remember {
         listOf(0.35f, 0.72f, 0.52f, 0.95f, 0.65f, 0.42f, 0.88f, 0.56f, 0.78f, 0.48f, 0.90f, 0.62f, 0.40f, 0.74f)
@@ -189,7 +226,20 @@ fun AnimatedVoiceWaveform(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp),
+            .height(26.dp)
+            .let { base ->
+                if (onSeek != null) {
+                    base.pointerInput(onSeek) {
+                        detectTapGestures { offset ->
+                            if (size.width > 0) {
+                                onSeek((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                } else {
+                    base
+                }
+            },
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

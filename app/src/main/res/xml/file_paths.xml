@@ -6,6 +6,9 @@
     <cache-path
         name="capsule_media"
         path="capsule_media/" />
+    <cache-path
+        name="couple_chat_camera"
+        path="couple_chat_camera/" />
     <files-path
         name="hero_photos"
         path="hero_photos/" />

@@ -481,6 +481,47 @@ class MediaHomeJournalViewModel(
         }
     }
 
+    fun sendCoupleSticker(
+        family: Family,
+        member: FamilyMember,
+        roleLabel: String,
+        stickerId: String,
+        stickerLabel: String,
+        replyTo: CoupleChatMessage? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendCoupleChat(
+                CoupleChatMessage(
+                    familyId = family.id,
+                    createdBy = currentUserId,
+                    memberUids = family.memberUids,
+                    senderName = member.displayName,
+                    senderRoleLabel = roleLabel,
+                    message = stickerLabel.trim().ifBlank { "Mengirim stiker manis ✨" },
+                    messageType = ChatMessageType.STICKER.name,
+                    sentAtMillis = System.currentTimeMillis().coerceAtLeast(1L),
+                    stickerId = stickerId,
+                    replyToId = replyTo?.id,
+                    replyToSender = replyTo?.senderName,
+                    replyToPreview = replyTo?.message
+                )
+            )
+            if (res.isSuccess) {
+                repository.sendFamilyNotification(
+                    familyId = family.id,
+                    recipientUids = family.memberUids,
+                    title = "${member.displayName} mengirim stiker 💕",
+                    body = "✨ $stickerLabel".take(120),
+                    moduleKey = "couple_chat",
+                    senderName = member.displayName,
+                    messageType = ChatMessageType.STICKER.name
+                )
+            } else {
+                _message.value = friendlyIndonesianError(res.exceptionOrNull()!!, "Gagal mengirim stiker.")
+            }
+        }
+    }
+
     fun sendCouplePhoto(
         context: Context,
         uri: Uri,
@@ -792,18 +833,32 @@ class MediaHomeJournalViewModel(
                 memberUids = family.memberUids,
                 displayName = member.displayName,
                 moodEmoji = moodEmoji,
-                moodLabel = moodLabel
+                moodLabel = moodLabel,
+                lastActiveAtMillis = System.currentTimeMillis()
             )
         }
     }
 
     fun notifyTyping(family: Family, member: FamilyMember, active: Boolean) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
             repository.upsertCouplePresence(
                 familyId = family.id,
                 memberUids = family.memberUids,
                 displayName = member.displayName,
-                typingUpdatedAtMillis = if (active) System.currentTimeMillis() else 0L
+                typingUpdatedAtMillis = if (active) now else 0L,
+                lastActiveAtMillis = now
+            )
+        }
+    }
+
+    fun touchMyPresence(family: Family, member: FamilyMember) {
+        viewModelScope.launch {
+            repository.upsertCouplePresence(
+                familyId = family.id,
+                memberUids = family.memberUids,
+                displayName = member.displayName,
+                lastActiveAtMillis = System.currentTimeMillis()
             )
         }
     }
@@ -816,7 +871,8 @@ class MediaHomeJournalViewModel(
                 memberUids = family.memberUids,
                 displayName = member.displayName,
                 missYouPulseAtMillis = now,
-                missYouSenderName = member.displayName
+                missYouSenderName = member.displayName,
+                lastActiveAtMillis = now
             )
             if (res.isSuccess) {
                 repository.sendFamilyNotification(

@@ -932,39 +932,40 @@ service cloud.firestore {
              isValidString(data.senderName, 1, 80) &&
              isValidString(data.senderRoleLabel, 1, 50) &&
              isValidString(data.message, 1, 2000) &&
-             data.messageType in ['TEXT', 'LOVE_NOTE', 'PHOTO', 'VOICE', 'DATE_INVITE', 'DAILY_QUESTION'] &&
-             data.sentAtMillis is int && data.sentAtMillis > 0 &&
-             data.readByPartner is bool &&
-             data.pinned is bool &&
-             (!('reaction' in data) || data.reaction == null || isValidString(data.reaction, 1, 16)) &&
-             (!('replyToId' in data) || data.replyToId == null || isValidId(data.replyToId)) &&
-             (!('replyToSender' in data) || data.replyToSender == null || isValidString(data.replyToSender, 1, 80)) &&
-             (!('replyToPreview' in data) || data.replyToPreview == null || isValidString(data.replyToPreview, 1, 160)) &&
-             (!('mediaDriveFileId' in data) || data.mediaDriveFileId == null || isValidString(data.mediaDriveFileId, 1, 200)) &&
-             (!('mediaMimeType' in data) || data.mediaMimeType == null || isValidString(data.mediaMimeType, 1, 80)) &&
-             (!('mediaDurationSec' in data) || data.mediaDurationSec == null || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 180)) &&
-             (!('inlineMediaData' in data) || data.inlineMediaData == null || isValidString(data.inlineMediaData, 0, 320000)) &&
-             (!('inviteTitle' in data) || data.inviteTitle == null || isValidString(data.inviteTitle, 1, 120)) &&
-             (!('inviteSchedule' in data) || data.inviteSchedule == null || isValidString(data.inviteSchedule, 0, 120)) &&
-             (!('inviteStatus' in data) || data.inviteStatus == null || data.inviteStatus in ['PENDING', 'ACCEPTED', 'RESCHEDULE']) &&
-             (!('inviteRespondedBy' in data) || data.inviteRespondedBy == null || isValidString(data.inviteRespondedBy, 0, 80)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
+              data.messageType in ['TEXT', 'LOVE_NOTE', 'PHOTO', 'VOICE', 'DATE_INVITE', 'DAILY_QUESTION', 'STICKER'] &&
+              data.sentAtMillis is int && data.sentAtMillis > 0 &&
+              data.readByPartner is bool &&
+              data.pinned is bool &&
+              (!('reaction' in data) || data.reaction == null || isValidString(data.reaction, 1, 16)) &&
+              (!('stickerId' in data) || data.stickerId == null || isValidString(data.stickerId, 1, 48)) &&
+              (!('replyToId' in data) || data.replyToId == null || isValidId(data.replyToId)) &&
+              (!('replyToSender' in data) || data.replyToSender == null || isValidString(data.replyToSender, 1, 80)) &&
+              (!('replyToPreview' in data) || data.replyToPreview == null || isValidString(data.replyToPreview, 1, 160)) &&
+              (!('mediaDriveFileId' in data) || data.mediaDriveFileId == null || isValidString(data.mediaDriveFileId, 1, 200)) &&
+              (!('mediaMimeType' in data) || data.mediaMimeType == null || isValidString(data.mediaMimeType, 1, 80)) &&
+              (!('mediaDurationSec' in data) || data.mediaDurationSec == null || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 180)) &&
+              (!('inlineMediaData' in data) || data.inlineMediaData == null || isValidString(data.inlineMediaData, 0, 320000)) &&
+              (!('inviteTitle' in data) || data.inviteTitle == null || isValidString(data.inviteTitle, 1, 120)) &&
+              (!('inviteSchedule' in data) || data.inviteSchedule == null || isValidString(data.inviteSchedule, 0, 120)) &&
+              (!('inviteStatus' in data) || data.inviteStatus == null || data.inviteStatus in ['PENDING', 'ACCEPTED', 'RESCHEDULE']) &&
+              (!('inviteRespondedBy' in data) || data.inviteRespondedBy == null || isValidString(data.inviteRespondedBy, 0, 80)) &&
+              isValidTimestamp(data.createdAt) &&
+              isValidTimestamp(data.updatedAt);
+     }
 
-    match /couple_chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
-      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
-      allow create: if isSignedIn() && isValidId(chatId) &&
-                       isSharedCreateBase(incoming()) &&
-                       incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType', 'sentAtMillis', 'readByPartner', 'pinned', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly([
-                         'familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType',
-                         'sentAtMillis', 'readByPartner', 'pinned', 'reaction', 'replyToId', 'replyToSender', 'replyToPreview',
-                         'mediaDriveFileId', 'mediaMimeType', 'mediaDurationSec', 'inlineMediaData',
-                         'inviteTitle', 'inviteSchedule', 'inviteStatus', 'inviteRespondedBy',
-                         'createdAt', 'updatedAt'
-                       ]) &&
+     match /couple_chats/{chatId} {
+       allow get: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids && isActiveFamilyMember(existing().familyId);
+       allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+       allow create: if isSignedIn() && isValidId(chatId) &&
+                        isSharedCreateBase(incoming()) &&
+                        incoming().keys().hasAll(['familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType', 'sentAtMillis', 'readByPartner', 'pinned', 'createdAt', 'updatedAt']) &&
+                        incoming().keys().hasOnly([
+                          'familyId', 'createdBy', 'memberUids', 'senderName', 'senderRoleLabel', 'message', 'messageType',
+                          'sentAtMillis', 'readByPartner', 'pinned', 'reaction', 'stickerId', 'replyToId', 'replyToSender', 'replyToPreview',
+                          'mediaDriveFileId', 'mediaMimeType', 'mediaDurationSec', 'inlineMediaData',
+                          'inviteTitle', 'inviteSchedule', 'inviteStatus', 'inviteRespondedBy',
+                          'createdAt', 'updatedAt'
+                        ]) &&
                        isValidCoupleChat(incoming()) &&
                        isActiveFamilyMember(incoming().familyId);
       allow update: if isSignedIn() && isValidId(chatId) &&
@@ -993,6 +994,7 @@ service cloud.firestore {
              data.typingUpdatedAtMillis is int && data.typingUpdatedAtMillis >= 0 &&
              data.missYouPulseAtMillis is int && data.missYouPulseAtMillis >= 0 &&
              (!('missYouSenderName' in data) || data.missYouSenderName == null || isValidString(data.missYouSenderName, 0, 80)) &&
+             (!('lastActiveAtMillis' in data) || data.lastActiveAtMillis == null || (data.lastActiveAtMillis is int && data.lastActiveAtMillis >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -1003,7 +1005,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(presenceId) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['familyId', 'uid', 'memberUids', 'displayName', 'moodEmoji', 'moodLabel', 'typingUpdatedAtMillis', 'missYouPulseAtMillis', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['familyId', 'uid', 'memberUids', 'displayName', 'moodEmoji', 'moodLabel', 'typingUpdatedAtMillis', 'missYouPulseAtMillis', 'missYouSenderName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'uid', 'memberUids', 'displayName', 'moodEmoji', 'moodLabel', 'typingUpdatedAtMillis', 'missYouPulseAtMillis', 'missYouSenderName', 'lastActiveAtMillis', 'createdAt', 'updatedAt']) &&
                        isValidCouplePresence(incoming()) &&
                        isActiveFamilyMember(incoming().familyId);
       allow update: if isSignedIn() && isValidId(presenceId) &&
@@ -1014,7 +1016,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        request.auth.uid == existing().uid &&
                        isActiveFamilyMember(existing().familyId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'moodEmoji', 'moodLabel', 'typingUpdatedAtMillis', 'missYouPulseAtMillis', 'missYouSenderName', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'moodEmoji', 'moodLabel', 'typingUpdatedAtMillis', 'missYouPulseAtMillis', 'missYouSenderName', 'lastActiveAtMillis', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(presenceId) && request.auth.uid == existing().uid && isActiveFamilyMember(existing().familyId);
     }
 

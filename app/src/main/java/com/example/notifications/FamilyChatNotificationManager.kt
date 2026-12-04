@@ -10,6 +10,7 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.ActiveChatScreenState
@@ -122,6 +123,8 @@ object FamilyChatNotificationManager {
 
         if (isMissYou) {
             triggerMissYouHeartbeat(context)
+        } else {
+            builder.addAction(buildDirectReplyAction(context))
         }
 
         try {
@@ -132,6 +135,80 @@ object FamilyChatNotificationManager {
         } catch (_: SecurityException) {
             // Permission revoked at runtime
         }
+    }
+
+    fun showCoupleChatRepliedUpdate(context: Context, replyText: String) {
+        if (!FamilyAlarmManager.hasNotificationPermission(context)) return
+        FamilyAlarmManager.ensureNotificationChannels(context)
+
+        val targetIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(FamilyAlarmManager.EXTRA_TARGET_ROUTE, "couple_chat")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            COUPLE_CHAT_NOTIF_ID,
+            targetIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val selfPerson = Person.Builder().setName("Anda").build()
+        val recentLines = FamilyNotificationTracker(context).getRecentChatLines()
+            .ifEmpty { listOf(com.example.data.local.CachedChatNotifLine("Anda", replyText, System.currentTimeMillis())) }
+
+        val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
+            .setConversationTitle("Chat Berdua • Our Little Home")
+            .setGroupConversation(false)
+        recentLines.forEach { line ->
+            val person = if (line.senderName == "Anda") selfPerson
+            else Person.Builder().setName(line.senderName).build()
+            messagingStyle.addMessage(line.text, line.timestampMillis, person)
+        }
+
+        val notification = NotificationCompat.Builder(context, FamilyAlarmManager.CHANNEL_COUPLE_CHAT)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle("Balasan terkirim ke Pasangan")
+            .setContentText("Anda: $replyText")
+            .setStyle(messagingStyle)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .addAction(buildDirectReplyAction(context))
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(COUPLE_CHAT_NOTIF_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked at runtime
+        }
+    }
+
+    private fun buildDirectReplyAction(context: Context): NotificationCompat.Action {
+        val remoteInput = RemoteInput.Builder(FamilyChatReplyReceiver.KEY_TEXT_REPLY)
+            .setLabel(context.getString(R.string.notif_action_reply))
+            .build()
+        val replyIntent = Intent(context, FamilyChatReplyReceiver::class.java).apply {
+            action = FamilyChatReplyReceiver.ACTION_REPLY_COUPLE_CHAT
+        }
+        val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        val replyPendingIntent = PendingIntent.getBroadcast(
+            context,
+            COUPLE_CHAT_NOTIF_ID + 50,
+            replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            context.getString(R.string.notif_action_reply),
+            replyPendingIntent
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .build()
     }
 
     fun showFamilyEventNotification(

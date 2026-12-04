@@ -463,6 +463,7 @@ class MediaHomeJournalRepository(
                 readByPartner = false,
                 pinned = false,
                 reaction = null,
+                stickerId = msg.stickerId?.trim()?.take(48)?.takeIf { it.isNotBlank() },
                 replyToId = safeReplyId,
                 replyToSender = if (safeReplyId != null) msg.replyToSender?.trim()?.take(80)?.takeIf { it.isNotBlank() } else null,
                 replyToPreview = if (safeReplyId != null) msg.replyToPreview?.trim()?.take(160)?.takeIf { it.isNotBlank() } else null,
@@ -614,7 +615,8 @@ class MediaHomeJournalRepository(
         moodLabel: String? = null,
         typingUpdatedAtMillis: Long? = null,
         missYouPulseAtMillis: Long? = null,
-        missYouSenderName: String? = null
+        missYouSenderName: String? = null,
+        lastActiveAtMillis: Long? = null
     ): Result<Unit> {
         val uid = requireUserId()
         val docId = "${familyId}_$uid"
@@ -633,6 +635,7 @@ class MediaHomeJournalRepository(
                 if (typingUpdatedAtMillis != null) updates["typingUpdatedAtMillis"] = typingUpdatedAtMillis.coerceAtLeast(0L)
                 if (missYouPulseAtMillis != null) updates["missYouPulseAtMillis"] = missYouPulseAtMillis.coerceAtLeast(0L)
                 if (!missYouSenderName.isNullOrBlank()) updates["missYouSenderName"] = missYouSenderName.trim().take(80)
+                if (lastActiveAtMillis != null) updates["lastActiveAtMillis"] = lastActiveAtMillis.coerceAtLeast(0L)
                 ref.update(updates).await()
             } else {
                 val presence = CouplePresence(
@@ -645,7 +648,8 @@ class MediaHomeJournalRepository(
                     moodLabel = moodLabel?.trim()?.take(60)?.takeIf { it.isNotBlank() } ?: "Kangen Kamu",
                     typingUpdatedAtMillis = (typingUpdatedAtMillis ?: 0L).coerceAtLeast(0L),
                     missYouPulseAtMillis = (missYouPulseAtMillis ?: 0L).coerceAtLeast(0L),
-                    missYouSenderName = missYouSenderName?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+                    missYouSenderName = missYouSenderName?.trim()?.take(80)?.takeIf { it.isNotBlank() },
+                    lastActiveAtMillis = lastActiveAtMillis?.coerceAtLeast(0L)
                 )
                 ref.set(presence.toCreateMap()).await()
             }

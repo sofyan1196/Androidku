@@ -214,6 +214,7 @@ class FamilySyncNotificationWorker(
             ChatMessageType.VOICE.name -> "🎙️ ${chat.message}"
             ChatMessageType.DATE_INVITE.name -> "💌 Ajakan Kencan: ${chat.inviteTitle ?: chat.message}"
             ChatMessageType.DAILY_QUESTION.name -> "💬 Tanya Harian: ${chat.message}"
+            ChatMessageType.STICKER.name -> "✨ Stiker: ${chat.message}"
             else -> chat.message
         }
     }

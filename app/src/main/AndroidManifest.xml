@@ -35,6 +35,10 @@
             android:name=".notifications.FamilyAlarmReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".notifications.FamilyChatReplyReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notifications.FamilyFirebaseMessagingService"
             android:exported="false">

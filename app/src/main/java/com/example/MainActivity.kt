@@ -16,11 +16,17 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -36,10 +42,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -539,6 +548,7 @@ private fun MainFamilyNavigationHost(
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     ActiveChatScreenState.isAppInForeground = true
+                    mediaHomeVm.touchMyPresence(family, member)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     ActiveChatScreenState.isAppInForeground = false
@@ -619,6 +629,7 @@ private fun MainFamilyNavigationHost(
                     ChatMessageType.VOICE.name -> "🎙️ ${chat.message}"
                     ChatMessageType.DATE_INVITE.name -> "💌 Ajakan Kencan: ${chat.inviteTitle ?: chat.message}"
                     ChatMessageType.DAILY_QUESTION.name -> "💬 Tanya Harian: ${chat.message}"
+                    ChatMessageType.STICKER.name -> "✨ Stiker: ${chat.message}"
                     else -> chat.message
                 }
                 FamilyChatNotificationManager.showCoupleChatMessageNotification(
@@ -723,55 +734,100 @@ private fun MainFamilyNavigationHost(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    windowInsets = WindowInsets.navigationBars
-                ) {
-                    bottomTabs.forEach { tab ->
-                        val selected = currentRoute == tab.route.route
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.16f else 1f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                            label = "tab_icon_scale"
-                        )
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                if (tab.route == AppRoute.BABY_JOURNAL) babyJournalInitialTab = 0
-                                navigateTo(tab.route)
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label,
-                                    modifier = Modifier.scale(iconScale)
-                                )
-                            },
-                            label = { Text(tab.label, maxLines = 1) },
-                            modifier = Modifier.testTag(tab.tag)
-                        )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showBottomBar && !useNavRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        bottomTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route.route
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.16f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "tab_icon_scale"
+                            )
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (tab.route == AppRoute.BABY_JOURNAL) babyJournalInitialTab = 0
+                                    navigateTo(tab.route)
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.scale(iconScale)
+                                    )
+                                },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = AppRoute.DASHBOARD.route,
-            enterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 14 } },
-            exitTransition = { fadeOut(tween(180)) },
-            popEnterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { -it / 14 } },
-            popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 14 } },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-        ) {
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+            ) {
+                if (showBottomBar && useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.safeDrawing
+                    ) {
+                        Spacer(Modifier.height(12.dp))
+                        bottomTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route.route
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.16f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "rail_icon_scale"
+                            )
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    if (tab.route == AppRoute.BABY_JOURNAL) babyJournalInitialTab = 0
+                                    navigateTo(tab.route)
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.scale(iconScale)
+                                    )
+                                },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
+                    }
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = AppRoute.DASHBOARD.route,
+                    enterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 14 } },
+                    exitTransition = { fadeOut(tween(180)) },
+                    popEnterTransition = { fadeIn(tween(240)) + slideInHorizontally(tween(260)) { -it / 14 } },
+                    popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 14 } },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
             composable(AppRoute.DASHBOARD.route) {
                 DashboardScreen(
                     member = member,
@@ -785,6 +841,8 @@ private fun MainFamilyNavigationHost(
                     vaccinationsState = vaccinationsState,
                     loveMessagesState = loveMessagesState,
                     coupleChatsState = coupleChatsState,
+                    couplePresenceState = couplePresenceState,
+                    familyMembers = familyMembers,
                     timeCapsulesState = timeCapsulesState,
                     voiceMemoriesState = voiceMemoriesState,
                     uploadQueue = uploadQueue,
@@ -825,6 +883,12 @@ private fun MainFamilyNavigationHost(
                             context = context,
                             toneMode = preferences.alarmToneMode
                         )
+                    },
+                    onQuickMoodSelect = { emoji, label ->
+                        mediaHomeVm.updateMyMood(family, member, emoji, label)
+                    },
+                    onSendMissYouPulse = {
+                        mediaHomeVm.sendMissYouPulse(family, member)
                     },
                     onResolveVoiceFile = { voice ->
                         capsuleVoiceVm.resolveVoiceMemoryFile(context, family.id, voice)
@@ -907,7 +971,11 @@ private fun MainFamilyNavigationHost(
                     couplePresenceState = couplePresenceState,
                     viewModel = mediaHomeVm,
                     onOpenLoveCorner = { navigateTo(AppRoute.LOVE_CORNER) },
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    chatWallpaperStyle = preferences.chatWallpaperStyle,
+                    onChangeWallpaperStyle = { style ->
+                        scope.launch { prefsRepo?.setChatWallpaperStyle(style) }
+                    }
                 )
             }
             composable(AppRoute.LOVE_CORNER.route) {
@@ -1036,6 +1104,8 @@ private fun MainFamilyNavigationHost(
                     onOpenCloudStorage = { navigateTo(AppRoute.CLOUD_STORAGE) },
                     onBack = { navController.popBackStack() }
                 )
+            }
+                }
             }
         }
     }

@@ -132,6 +132,25 @@ import com.example.ui.components.SpecialCountdownItem
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.data.model.CouplePresence
+import com.example.ui.components.COUPLE_MOOD_OPTIONS
+import com.example.ui.components.FullscreenChatPhotoDialog
+import com.example.ui.components.GradientHeroCard
+import com.example.ui.components.RomanticBurstKind
+import com.example.ui.components.RomanticParticleOverlay
+import com.example.ui.components.triggerHeartbeatVibration
+import com.example.ui.components.warmAtmosphericBackground
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Calendar
@@ -187,6 +206,8 @@ fun DashboardScreen(
     vaccinationsState: UiState<List<BabyVaccination>>,
     loveMessagesState: UiState<List<LoveMessage>>,
     coupleChatsState: UiState<List<CoupleChatMessage>> = UiState.Success(emptyList()),
+    couplePresenceState: UiState<List<CouplePresence>> = UiState.Success(emptyList()),
+    familyMembers: List<FamilyMember> = emptyList(),
     timeCapsulesState: UiState<List<AlshamiraTimeCapsule>> = UiState.Success(emptyList()),
     voiceMemoriesState: UiState<List<BabyVoiceMemory>> = UiState.Success(emptyList()),
     uploadQueue: List<PendingUploadEntity>,
@@ -196,6 +217,8 @@ fun DashboardScreen(
     onToggleNightMode: () -> Unit,
     onAddHeroPhoto: (android.net.Uri) -> Unit,
     onAddSpecialMoment: (title: String, targetMillis: Long, withAlarm: Boolean) -> Unit,
+    onQuickMoodSelect: (emoji: String, label: String) -> Unit = { _, _ -> },
+    onSendMissYouPulse: () -> Unit = {},
     onResolveVoiceFile: suspend (BabyVoiceMemory) -> File? = { null },
     onOpenVoiceTab: () -> Unit = {},
     onNavigate: (AppRoute) -> Unit,
@@ -214,6 +237,15 @@ fun DashboardScreen(
     val coupleChats = (coupleChatsState as? UiState.Success)?.data.orEmpty()
     val latestChat = coupleChats.lastOrNull()
     val unreadChatsCount = coupleChats.count { it.createdBy != member.uid && !it.readByPartner }
+    val presences = (couplePresenceState as? UiState.Success)?.data.orEmpty()
+    val myPresence = remember(presences, member.uid) { presences.firstOrNull { it.uid == member.uid } }
+    val partnerPresence = remember(presences, member.uid) { presences.firstOrNull { it.uid != member.uid } }
+    val partnerMember = remember(familyMembers, member.uid) { familyMembers.firstOrNull { it.uid != member.uid } }
+    val partnerName = partnerMember?.displayName?.takeIf { it.isNotBlank() }
+        ?: if (member.isAdmin) "Himmatul Amanah" else "Sofyan Hadi"
+    val partnerOnline = partnerPresence?.lastActiveAtMillis?.let {
+        (System.currentTimeMillis() - it) in 0L..70_000L
+    } == true
 
     val pendingUploadsCount = uploadQueue.count { it.status != UploadQueueStatus.SELESAI.name }
     val totalIncome = transactions.filter { it.txType == TransactionType.PEMASUKAN.name }.sumOf { it.amount }
@@ -221,6 +253,9 @@ fun DashboardScreen(
     val openTasksCount = tasks.count { it.status != TaskStatus.SELESAI.name }
 
     var showAddCountdownDialog by remember { mutableStateOf(false) }
+    var showAllModulesSheet by remember { mutableStateOf(false) }
+    var previewHeroModel by remember { mutableStateOf<Any?>(null) }
+    var dashboardBurstTrigger by remember { mutableIntStateOf(0) }
     var hasNotifPermission by remember {
         mutableStateOf(FamilyAlarmManager.hasNotificationPermission(context))
     }
@@ -269,16 +304,9 @@ fun DashboardScreen(
     val quickChips = listOf(
         QuickActionChip("Chat Berdua", Icons.AutoMirrored.Filled.Chat, AppRoute.COUPLE_CHAT),
         QuickActionChip("Kapsul Waktu", Icons.Filled.CardGiftcard, AppRoute.TIME_CAPSULE),
-        QuickActionChip("Jadwal", Icons.Filled.CalendarMonth, AppRoute.PLANNER),
-        QuickActionChip("Menu Minggu", Icons.Filled.RestaurantMenu, AppRoute.MY_HOME),
-        QuickActionChip("Alshamira", Icons.Filled.ChildCare, AppRoute.BABY_JOURNAL),
-        QuickActionChip("Unggah Foto", Icons.Filled.PhotoLibrary, AppRoute.MEMORIES),
-        QuickActionChip("Pesan Cinta", Icons.Filled.Favorite, AppRoute.LOVE_CORNER),
-        QuickActionChip("Catat Kas", Icons.Filled.AccountBalanceWallet, AppRoute.FINANCE),
-        QuickActionChip("Darurat", Icons.Filled.LocalHospital, AppRoute.EMERGENCY_CONTACTS),
-        QuickActionChip("Rekap PDF", Icons.Filled.PictureAsPdf, AppRoute.ALSHAMIRA_RECAP),
-        QuickActionChip("Belanja", Icons.Filled.ShoppingBag, AppRoute.MY_HOME),
-        QuickActionChip("Jurnal", Icons.Filled.AutoStories, AppRoute.MY_JOURNAL)
+        QuickActionChip("Love Corner", Icons.Filled.Favorite, AppRoute.LOVE_CORNER),
+        QuickActionChip("My Home", Icons.Filled.RestaurantMenu, AppRoute.MY_HOME),
+        QuickActionChip("Darurat Medis", Icons.Filled.LocalHospital, AppRoute.EMERGENCY_CONTACTS)
     )
 
     val shortcuts = listOf(
@@ -296,7 +324,8 @@ fun DashboardScreen(
         HubShortcut(AppRoute.SETTINGS, "Tema, Widget & Drive", Icons.Filled.Settings, "hub_settings")
     )
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().warmAtmosphericBackground()) {
+        Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -329,6 +358,27 @@ fun DashboardScreen(
                 }
             },
             actions = {
+                IconButton(
+                    onClick = {
+                        CelebrationHaptics.triggerSoftTap(context)
+                        onNavigate(AppRoute.COUPLE_CHAT)
+                    },
+                    modifier = Modifier.testTag("dashboard_topbar_chat_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (unreadChatsCount > 0) {
+                                Badge { Text(unreadChatsCount.toString()) }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Chat Berdua",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onToggleNightMode,
                     modifier = Modifier.testTag("dashboard_night_mode_button")
@@ -367,7 +417,7 @@ fun DashboardScreen(
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background
+                containerColor = Color.Transparent
             )
         )
 
@@ -375,7 +425,7 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -453,7 +503,17 @@ fun DashboardScreen(
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val slide = heroSlides[page]
-                            Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable {
+                                        CelebrationHaptics.triggerSoftTap(context)
+                                        previewHeroModel = when (slide) {
+                                            is HeroSlide.Bundled -> slide.drawableRes
+                                            is HeroSlide.CustomFile -> File(slide.filePath)
+                                        }
+                                    }
+                            ) {
                                 when (slide) {
                                     is HeroSlide.Bundled -> Image(
                                         painter = painterResource(id = slide.drawableRes),
@@ -588,25 +648,59 @@ fun DashboardScreen(
                 }
             }
 
-            // Interactive Quick Actions Strip
+            // Streamlined Quick Actions Strip + All Modules Drawer Trigger
             item {
                 AnimatedEntranceItem(index = 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickChips) { chip ->
+                        item {
                             AssistChip(
-                                onClick = { onNavigate(chip.route) },
-                                label = { Text(chip.label) },
+                                onClick = {
+                                    CelebrationHaptics.triggerSoftTap(context)
+                                    showAllModulesSheet = true
+                                },
+                                label = {
+                                    Text(
+                                        text = "Semua Modul (12)",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = chip.icon,
-                                        contentDescription = chip.label,
+                                        imageVector = Icons.Filled.Apps,
+                                        contentDescription = "Semua Modul Keluarga",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(17.dp)
                                     )
                                 },
                                 shape = RoundedCornerShape(50),
                                 colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag("dashboard_all_modules_button")
+                            )
+                        }
+                        items(quickChips) { chip ->
+                            val showChatCount = chip.route == AppRoute.COUPLE_CHAT && unreadChatsCount > 0
+                            AssistChip(
+                                onClick = {
+                                    CelebrationHaptics.triggerSoftTap(context)
+                                    onNavigate(chip.route)
+                                },
+                                label = {
+                                    Text(if (showChatCount) "${chip.label} ($unreadChatsCount)" else chip.label)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = chip.icon,
+                                        contentDescription = chip.label,
+                                        tint = if (showChatCount) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(50),
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (showChatCount) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surface
                                 )
                             )
                         }
@@ -825,12 +919,13 @@ fun DashboardScreen(
                 }
             }
 
-            // Chat Berdua (Suami & Istri) spotlight card
+            // Live "Berdua Saat Ini" Expressive Gradient Hero Card
             item {
                 AnimatedEntranceItem(index = 5) {
-                    SoftBlushCard(
-                        modifier = Modifier.testTag("dashboard_couple_chat_card"),
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    GradientHeroCard(
+                        modifier = Modifier.testTag("dashboard_live_couple_card"),
+                        startColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
+                        endColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f),
                         onClick = { onNavigate(AppRoute.COUPLE_CHAT) }
                     ) {
                         Row(
@@ -838,28 +933,121 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Chat,
-                                    contentDescription = "Chat Berdua",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Chat Berdua (Suami & Istri)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.size(40.dp)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.4.dp,
+                                            if (partnerOnline) SageSuccess else MaterialTheme.colorScheme.secondary
+                                        ),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (!partnerMember?.photoUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = partnerMember?.photoUrl,
+                                                    contentDescription = partnerName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(CircleShape)
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = partnerName.take(1).uppercase(),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .align(Alignment.BottomEnd)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (partnerOnline) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(9.dp)
+                                                        .clip(CircleShape)
+                                                        .background(SageSuccess)
+                                                )
+                                            } else {
+                                                PulsingHeartIcon(modifier = Modifier.size(9.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Berdua Saat Ini • $partnerName",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(if (partnerOnline) "Online" else "Terhubung")
+                                            if (partnerPresence != null) {
+                                                append(" • ${partnerPresence.moodEmoji} ${partnerPresence.moodLabel}")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (partnerOnline) SageSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             StatusPill(
-                                label = if (unreadChatsCount > 0) "$unreadChatsCount Baru 💕" else "Buka Chat",
+                                label = if (unreadChatsCount > 0) "$unreadChatsCount Baru" else "Chat WA",
                                 containerColor = if (unreadChatsCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surface,
                                 contentColor = if (unreadChatsCount > 0) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.primary,
-                                icon = Icons.Filled.Favorite
+                                icon = Icons.AutoMirrored.Filled.Chat
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(COUPLE_MOOD_OPTIONS.take(5)) { mood ->
+                                val selected = myPresence?.moodEmoji == mood.emoji
+                                Surface(
+                                    onClick = {
+                                        CelebrationHaptics.triggerSoftTap(context)
+                                        onQuickMoodSelect(mood.emoji, mood.label)
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.2.dp else 0.6.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier.testTag("dashboard_mood_${mood.emoji}")
+                                ) {
+                                    Text(
+                                        text = "${mood.emoji} ${mood.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = latestChat?.let { "${it.senderName}: \"${it.message}\"" }
                                 ?: "Ruang chat romantis privat seperti WA khusus Anda & pasangan. Ketuk untuk menyapa 💕",
@@ -867,6 +1055,57 @@ fun DashboardScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    triggerHeartbeatVibration(context)
+                                    dashboardBurstTrigger += 1
+                                    onSendMissYouPulse()
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dashboard_miss_you_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Favorite,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Kirim Rindu 💕", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    CelebrationHaptics.triggerSoftTap(context)
+                                    onNavigate(AppRoute.COUPLE_CHAT)
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dashboard_couple_chat_card")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (unreadChatsCount > 0) "Balas ($unreadChatsCount)" else "Buka Chat WA",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1016,81 +1255,11 @@ fun DashboardScreen(
                 }
             }
 
-            // 9-Module Hub Grid
+            // Upcoming Event preview + Clean Access to All Modules
             item {
-                AnimatedEntranceItem(index = 6) {
-                    SectionHeader(
-                        title = "Semua Modul Keluarga",
-                        icon = Icons.Filled.AutoAwesome,
-                        actionLabel = "Cloud Drive",
-                        onActionClick = { onNavigate(AppRoute.CLOUD_STORAGE) }
-                    )
-                }
-            }
-
-            items(shortcuts.chunked(2).size) { rowIndex ->
-                val pair = shortcuts.chunked(2)[rowIndex]
-                AnimatedEntranceItem(index = 6 + rowIndex) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        for (item in pair) {
-                            SoftBlushCard(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag(item.tag),
-                                onClick = { onNavigate(item.route) }
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = item.icon,
-                                                contentDescription = item.route.titleId,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.route.titleId,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = item.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Upcoming Event preview
-            if (events.isNotEmpty()) {
-                item {
-                    AnimatedEntranceItem(index = 10) {
-                        Column {
+                AnimatedEntranceItem(index = 7) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (events.isNotEmpty()) {
                             SectionHeader(
                                 title = "Agenda Terdekat",
                                 icon = Icons.Filled.EventAvailable,
@@ -1118,6 +1287,166 @@ fun DashboardScreen(
                                 }
                             }
                         }
+
+                        SoftBlushCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dashboard_open_modules_card"),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            onClick = {
+                                CelebrationHaptics.triggerSoftTap(context)
+                                showAllModulesSheet = true
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Apps,
+                                                contentDescription = "Semua Modul",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Semua Modul Keluarga (12)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Kapsul, My Home, Jurnal, Darurat, Rekap PDF & Cloud",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        RomanticParticleOverlay(
+            burstTrigger = dashboardBurstTrigger,
+            burstKind = RomanticBurstKind.HEARTBEAT_EXPLOSION,
+            modifier = Modifier.matchParentSize()
+        )
+    }
+
+    if (showAllModulesSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAllModulesSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Semua Modul Keluarga",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            text = "Pilih fitur yang ingin dibuka",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        label = "Cloud Drive",
+                        icon = Icons.Outlined.CloudUpload,
+                        modifier = Modifier.clickable {
+                            showAllModulesSheet = false
+                            onNavigate(AppRoute.CLOUD_STORAGE)
+                        }
+                    )
+                }
+
+                shortcuts.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        for (item in pair) {
+                            SoftBlushCard(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(item.tag),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                onClick = {
+                                    CelebrationHaptics.triggerSoftTap(context)
+                                    showAllModulesSheet = false
+                                    onNavigate(item.route)
+                                }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = item.icon,
+                                                contentDescription = item.route.titleId,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.route.titleId,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1130,6 +1459,13 @@ fun DashboardScreen(
             onSave = { title, targetMillis, withAlarm ->
                 onAddSpecialMoment(title, targetMillis, withAlarm)
             }
+        )
+    }
+
+    previewHeroModel?.let { model ->
+        FullscreenChatPhotoDialog(
+            model = model,
+            onDismiss = { previewHeroModel = null }
         )
     }
 }

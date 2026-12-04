@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -10,18 +11,27 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,22 +60,25 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -73,6 +87,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,7 +96,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,54 +107,64 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.core.UiState
+import com.example.data.local.ChatWallpaperStyle
 import com.example.data.model.ChatMessageType
 import com.example.data.model.CoupleChatMessage
 import com.example.data.model.CouplePresence
 import com.example.data.model.Family
 import com.example.data.model.FamilyMember
+import com.example.notifications.FamilyAlarmManager
+import com.example.notifications.FamilyChatNotificationManager
+import com.example.ui.components.CelebrationHaptics
+import com.example.ui.components.ChatAttachmentBottomSheet
 import com.example.ui.components.ChatAudioPlayer
 import com.example.ui.components.ChatAudioRecorder
 import com.example.ui.components.CoupleChatRichBubbleBody
 import com.example.ui.components.CoupleMoodPickerDialog
+import com.example.ui.components.CoupleStickerPickerDrawer
 import com.example.ui.components.DailyQuestionPickerDialog
 import com.example.ui.components.DateInviteComposerDialog
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FullscreenChatPhotoDialog
 import com.example.ui.components.LoadingStateBox
+import com.example.ui.components.MessageActionsBottomSheet
 import com.example.ui.components.PhotoCaptionConfirmDialog
 import com.example.ui.components.PulsingHeartIcon
 import com.example.ui.components.RomanticBurstKind
 import com.example.ui.components.RomanticParticleOverlay
 import com.example.ui.components.TypingDotsIndicator
+import com.example.ui.components.WallpaperPickerBottomSheet
+import com.example.ui.components.chatWallpaperBackground
 import com.example.ui.components.triggerHeartbeatVibration
-import com.example.notifications.FamilyAlarmManager
-import com.example.notifications.FamilyChatNotificationManager
+import com.example.ui.theme.SageSuccess
 import com.example.ui.viewmodel.MediaHomeJournalViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val ROMANTIC_REACTIONS = listOf("❤️", "🥰", "😘", "🤗", "🤲", "😂")
 
@@ -162,7 +189,9 @@ fun CoupleChatScreen(
     couplePresenceState: UiState<List<CouplePresence>>,
     viewModel: MediaHomeJournalViewModel,
     onOpenLoveCorner: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    chatWallpaperStyle: ChatWallpaperStyle = ChatWallpaperStyle.ROMANTIC_HEARTS,
+    onChangeWallpaperStyle: (ChatWallpaperStyle) -> Unit = {}
 ) {
     val context = LocalContext.current
     val partner = remember(familyMembers, member.uid) {
@@ -178,11 +207,17 @@ fun CoupleChatScreen(
     var inputText by remember { mutableStateOf("") }
     var isLoveNoteMode by remember { mutableStateOf(false) }
     var showQuickPhrases by remember { mutableStateOf(false) }
-    var showRomanticTray by remember { mutableStateOf(false) }
+    var showStickerDrawer by remember { mutableStateOf(false) }
+    var showAttachmentSheet by remember { mutableStateOf(false) }
+    var showWallpaperSheet by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeMatchPos by remember { mutableIntStateOf(0) }
     var showMoodPicker by remember { mutableStateOf(false) }
     var showDateInviteDialog by remember { mutableStateOf(false) }
     var showDailyQuestionDialog by remember { mutableStateOf(false) }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var fullscreenPhotoModel by remember { mutableStateOf<Any?>(null) }
     var replyTarget by remember { mutableStateOf<CoupleChatMessage?>(null) }
     var selectedMessageForMenu by remember { mutableStateOf<CoupleChatMessage?>(null) }
@@ -192,6 +227,10 @@ fun CoupleChatScreen(
     }
     var dismissNotifBanner by remember { mutableStateOf(false) }
 
+    // Voice hold-to-record + drag-left state
+    var isHoldRecording by remember { mutableStateOf(false) }
+    var holdDragLeftPx by remember { mutableFloatStateOf(0f) }
+
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -200,6 +239,10 @@ fun CoupleChatScreen(
 
     LaunchedEffect(Unit) {
         FamilyChatNotificationManager.clearChatNotifications(context)
+    }
+
+    LaunchedEffect(family.id, member.uid) {
+        viewModel.touchMyPresence(family, member)
     }
 
     // Festive particle state
@@ -233,8 +276,17 @@ fun CoupleChatScreen(
     ) { uri ->
         if (uri != null) {
             pendingPhotoUri = uri
-            showRomanticTray = false
         }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val captured = pendingCameraUri
+        if (success && captured != null) {
+            pendingPhotoUri = captured
+        }
+        pendingCameraUri = null
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -244,6 +296,7 @@ fun CoupleChatScreen(
             permissionNotice = null
             if (audioRecorder.startRecording()) {
                 recordingSeconds = 0
+                CelebrationHaptics.triggerSoftTap(context)
             } else {
                 permissionNotice = "Mikrofon tidak dapat dibuka pada perangkat ini."
             }
@@ -252,22 +305,56 @@ fun CoupleChatScreen(
         }
     }
 
+    val launchCamera: () -> Unit = {
+        runCatching {
+            val uri = createTempCameraUri(context)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            permissionNotice = "Kamera tidak tersedia pada perangkat ini."
+        }
+    }
+
     val primaryTint = MaterialTheme.colorScheme.primary
     val secondaryTint = MaterialTheme.colorScheme.secondary
+    val tertiaryTint = MaterialTheme.colorScheme.tertiary
     val bgTop = MaterialTheme.colorScheme.background
     val bgBottom = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
 
     val messages = (coupleChatsState as? UiState.Success)?.data.orEmpty()
     val pinnedMessage = remember(messages) { messages.lastOrNull { it.pinned } }
 
+    val matchedIndices = remember(messages, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) emptyList()
+        else messages.indices.filter { idx ->
+            val m = messages[idx]
+            m.message.contains(q, ignoreCase = true) ||
+                (m.inviteTitle?.contains(q, ignoreCase = true) == true) ||
+                m.senderName.contains(q, ignoreCase = true)
+        }
+    }
+    val activeMatchedMessageId = matchedIndices.getOrNull(activeMatchPos)?.let { messages.getOrNull(it)?.id }
+
+    LaunchedEffect(matchedIndices, activeMatchPos) {
+        val targetMsgIdx = matchedIndices.getOrNull(activeMatchPos)
+        if (targetMsgIdx != null && showSearchBar) {
+            listState.animateScrollToItem(targetMsgIdx + 1)
+        }
+    }
+
     val presences = (couplePresenceState as? UiState.Success)?.data.orEmpty()
     val myPresence = remember(presences, member.uid) { presences.firstOrNull { it.uid == member.uid } }
     val partnerPresence = remember(presences, member.uid) { presences.firstOrNull { it.uid != member.uid } }
 
-    // Live 1s clock for typing indicator expiry, recording duration, and audio playback bar
-    LaunchedEffect(Unit) {
+    // Live 1s clock + periodic presence heartbeat (35s)
+    LaunchedEffect(family.id, member.uid) {
+        var tick = 0
         while (true) {
             nowMillis = System.currentTimeMillis()
+            if (tick > 0 && tick % 35 == 0) {
+                viewModel.touchMyPresence(family, member)
+            }
             if (audioRecorder.isRecording) {
                 recordingSeconds += 1
                 if (recordingSeconds >= 45) {
@@ -277,15 +364,18 @@ fun CoupleChatScreen(
                         viewModel.sendCoupleVoiceNote(file, sec, family, member, myRoleLabel, replyTarget)
                         replyTarget = null
                     }
+                    isHoldRecording = false
+                    holdDragLeftPx = 0f
                     recordingSeconds = 0
                 }
             }
             audioPlayer.refreshProgress()
             delay(1000L)
+            tick++
         }
     }
 
-    // Detect partner incoming "Kirim Rindu" pulse -> double heartbeat vibration + heart explosion!
+    // Detect partner incoming "Kirim Rindu" pulse
     LaunchedEffect(partnerPresence?.missYouPulseAtMillis) {
         val pulseTs = partnerPresence?.missYouPulseAtMillis ?: 0L
         if (lastSeenPartnerMissYouMillis < 0L) {
@@ -301,17 +391,34 @@ fun CoupleChatScreen(
         }
     }
 
-    // Celebrate romantic incoming messages with festive hearts
+    // Celebrate romantic incoming messages
     var lastSeenMessageId by remember { mutableStateOf<String?>(null) }
+    var unreadBelowCount by remember { mutableIntStateOf(0) }
+    val isAtBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total <= 1) true
+            else !listState.canScrollForward
+        }
+    }
+
+    LaunchedEffect(isAtBottom) {
+        if (isAtBottom) unreadBelowCount = 0
+    }
+
     LaunchedEffect(messages.lastOrNull()?.id) {
         val newest = messages.lastOrNull() ?: return@LaunchedEffect
         if (lastSeenMessageId == null) {
             lastSeenMessageId = newest.id
         } else if (newest.id != lastSeenMessageId) {
             lastSeenMessageId = newest.id
+            if (!isAtBottom && newest.createdBy != member.uid) {
+                unreadBelowCount += 1
+            }
             val lower = newest.message.lowercase()
             val isRomantic = newest.messageType == ChatMessageType.LOVE_NOTE.name ||
                 newest.messageType == ChatMessageType.DATE_INVITE.name ||
+                newest.messageType == ChatMessageType.STICKER.name ||
                 "❤️" in newest.message ||
                 "💕" in newest.message ||
                 "kangen" in lower ||
@@ -325,7 +432,7 @@ fun CoupleChatScreen(
         }
     }
 
-    // Auto-mark incoming partner messages as read & clear system tray chat badge
+    // Auto-mark incoming partner messages as read & clear system tray badge
     LaunchedEffect(messages, member.uid) {
         val unreadPartnerIds = messages
             .filter { it.createdBy != member.uid && !it.readByPartner && it.id.isNotBlank() }
@@ -336,16 +443,23 @@ fun CoupleChatScreen(
         }
     }
 
-    // Auto-scroll to newest message
+    // Auto-scroll to newest message only when user is already near bottom or on initial load
+    var initialScrollDone by remember { mutableStateOf(false) }
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            if (!initialScrollDone || isAtBottom || messages.lastOrNull()?.createdBy == member.uid) {
+                listState.animateScrollToItem(messages.size)
+                initialScrollDone = true
+            }
         }
     }
 
     val isPartnerTyping = partnerPresence != null &&
         partnerPresence.typingUpdatedAtMillis > 0L &&
         (nowMillis - partnerPresence.typingUpdatedAtMillis) in 0L..5500L
+
+    val partnerLastActive = partnerPresence?.lastActiveAtMillis ?: 0L
+    val isPartnerOnline = isPartnerTyping || (partnerLastActive > 0L && (nowMillis - partnerLastActive) in 0L..70_000L)
 
     val missYouPulseScale by rememberInfiniteTransition(label = "rindu_btn_pulse").animateFloat(
         initialValue = 1f,
@@ -382,7 +496,10 @@ fun CoupleChatScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+                                border = BorderStroke(
+                                    1.5.dp,
+                                    if (isPartnerOnline) SageSuccess else MaterialTheme.colorScheme.secondary
+                                ),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -409,11 +526,20 @@ fun CoupleChatScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(15.dp)
                                     .align(Alignment.BottomEnd)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    PulsingHeartIcon(modifier = Modifier.size(11.dp))
+                                    if (isPartnerOnline) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(SageSuccess)
+                                        )
+                                    } else {
+                                        PulsingHeartIcon(modifier = Modifier.size(10.dp))
+                                    }
                                 }
                             }
                         }
@@ -441,14 +567,17 @@ fun CoupleChatScreen(
                                     )
                                 }
                             } else {
+                                val statusLine = when {
+                                    isPartnerOnline -> "Online • ${partnerPresence?.moodEmoji ?: "🥰"} ${partnerPresence?.moodLabel ?: "Kangen Kamu"}"
+                                    partnerLastActive > 0L -> "Terakhir dilihat ${formatChatClock(partnerLastActive)}"
+                                    partnerPresence != null -> "${partnerPresence.moodEmoji} ${partnerPresence.moodLabel}"
+                                    else -> "$partnerRole • Khusus Berdua"
+                                }
                                 Text(
-                                    text = if (partnerPresence != null) {
-                                        "${partnerPresence.moodEmoji} ${partnerPresence.moodLabel}"
-                                    } else {
-                                        "$partnerRole • Khusus Suami & Istri"
-                                    },
+                                    text = statusLine,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isPartnerOnline) SageSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isPartnerOnline) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -469,23 +598,23 @@ fun CoupleChatScreen(
                         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .scale(missYouPulseScale)
-                            .padding(end = 4.dp)
+                            .padding(end = 2.dp)
                             .testTag("couple_chat_miss_you_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Favorite,
                                 contentDescription = "Kirim Rindu",
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "Rindu",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -493,12 +622,29 @@ fun CoupleChatScreen(
                     }
 
                     IconButton(
-                        onClick = onOpenLoveCorner,
-                        modifier = Modifier.testTag("couple_chat_love_corner_button")
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) {
+                                searchQuery = ""
+                                activeMatchPos = 0
+                            }
+                        },
+                        modifier = Modifier.testTag("couple_chat_search_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "Buka Love Corner",
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Cari pesan",
+                            tint = if (showSearchBar) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showWallpaperSheet = true },
+                        modifier = Modifier.testTag("couple_chat_wallpaper_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Wallpaper,
+                            contentDescription = "Ubah wallpaper chat",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -515,29 +661,91 @@ fun CoupleChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        drawRect(brush = Brush.verticalGradient(listOf(bgTop, bgBottom)))
-                        val cols = 4
-                        val rows = 7
-                        val stepX = size.width / cols
-                        val stepY = size.height / rows
-                        for (r in 0 until rows) {
-                            for (c in 0 until cols) {
-                                val offsetX = if (r % 2 == 0) stepX * 0.35f else stepX * 0.65f
-                                val cx = c * stepX + offsetX
-                                val cy = r * stepY + stepY * 0.5f
-                                val heartRadius = 11.dp.toPx()
-                                val heartColor = if ((r + c) % 2 == 0) {
-                                    primaryTint.copy(alpha = 0.055f)
-                                } else {
-                                    secondaryTint.copy(alpha = 0.065f)
-                                }
-                                drawMiniHeart(center = Offset(cx, cy), sizePx = heartRadius, color = heartColor)
+                    .chatWallpaperBackground(
+                        style = chatWallpaperStyle,
+                        primaryTint = primaryTint,
+                        secondaryTint = secondaryTint,
+                        tertiaryTint = tertiaryTint,
+                        bgTop = bgTop,
+                        bgBottom = bgBottom
+                    )
+            ) {
+                // Collapsible In-Chat Search Bar
+                AnimatedVisibility(visible = showSearchBar) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = {
+                                    searchQuery = it
+                                    activeMatchPos = 0
+                                },
+                                placeholder = { Text("Cari isi obrolan...", style = MaterialTheme.typography.bodySmall) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("couple_chat_search_input"),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            if (searchQuery.isNotBlank()) {
+                                Text(
+                                    text = if (matchedIndices.isEmpty()) "0" else "${activeMatchPos + 1}/${matchedIndices.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (matchedIndices.isNotEmpty()) {
+                                        activeMatchPos = (activeMatchPos - 1 + matchedIndices.size) % matchedIndices.size
+                                    }
+                                },
+                                enabled = matchedIndices.isNotEmpty(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("couple_chat_search_prev")
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Hasil sebelumnya")
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (matchedIndices.isNotEmpty()) {
+                                        activeMatchPos = (activeMatchPos + 1) % matchedIndices.size
+                                    }
+                                },
+                                enabled = matchedIndices.isNotEmpty(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("couple_chat_search_next")
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Hasil berikutnya")
+                            }
+                            IconButton(
+                                onClick = {
+                                    showSearchBar = false
+                                    searchQuery = ""
+                                    activeMatchPos = 0
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Tutup pencarian")
                             }
                         }
                     }
-            ) {
-                // Live Mood Strip
+                }
+
+                // Live Mood Strip + Love Corner Shortcut
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
@@ -546,32 +754,57 @@ fun CoupleChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             onClick = { showMoodPicker = true },
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                             modifier = Modifier.testTag("couple_chat_my_mood_pill")
                         ) {
                             Text(
-                                text = "Moodku: ${myPresence?.moodEmoji ?: "🥰"} ${myPresence?.moodLabel ?: "Kangen Kamu"} ▾",
+                                text = "Moodku: ${myPresence?.moodEmoji ?: "🥰"} ${myPresence?.moodLabel ?: "Kangen"} ▾",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
+                        Spacer(Modifier.weight(1f))
                         if (partnerPresence != null) {
                             Text(
-                                text = "${partnerName.substringBefore(" ")}: ${partnerPresence.moodEmoji} ${partnerPresence.moodLabel}",
+                                text = "${partnerName.substringBefore(" ")}: ${partnerPresence.moodEmoji}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1
                             )
+                        }
+                        Surface(
+                            onClick = onOpenLoveCorner,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.testTag("couple_chat_love_corner_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = "Buka Love Corner",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Love Corner",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -673,9 +906,9 @@ fun CoupleChatScreen(
                             )
                             IconButton(
                                 onClick = { permissionNotice = null },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Tutup", modifier = Modifier.size(14.dp))
+                                Icon(Icons.Filled.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -688,7 +921,7 @@ fun CoupleChatScreen(
                             onClick = {
                                 val idx = messages.indexOfFirst { it.id == pinned.id }
                                 if (idx >= 0) {
-                                    coroutineScope.launch { listState.animateScrollToItem(idx) }
+                                    coroutineScope.launch { listState.animateScrollToItem(idx + 1) }
                                 }
                             },
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -723,12 +956,12 @@ fun CoupleChatScreen(
                                 }
                                 IconButton(
                                     onClick = { viewModel.toggleCoupleChatPin(pinned) },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Lepas sematan",
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -736,7 +969,7 @@ fun CoupleChatScreen(
                     }
                 }
 
-                // Messages Stream
+                // Messages Stream + Scroll-to-Bottom FAB
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (coupleChatsState) {
                         is UiState.Loading -> LoadingStateBox("Membuka ruang obrolan berdua...")
@@ -809,10 +1042,12 @@ fun CoupleChatScreen(
                                                 DateDividerPill(millis = msg.sentAtMillis)
                                             }
                                             val isMine = msg.createdBy == member.uid
+                                            val isSearchHighlighted = activeMatchedMessageId == msg.id
                                             RomanticChatBubble(
                                                 message = msg,
                                                 familyId = family.id,
                                                 isMine = isMine,
+                                                isHighlighted = isSearchHighlighted,
                                                 audioPlayer = audioPlayer,
                                                 resolveMediaFile = { chatMsg, ext ->
                                                     viewModel.resolveCoupleChatMediaFile(context, family.id, chatMsg, ext)
@@ -826,6 +1061,16 @@ fun CoupleChatScreen(
                                                     }
                                                 },
                                                 onReplyQuestion = { qMsg -> replyTarget = qMsg },
+                                                onSwipeReply = {
+                                                    CelebrationHaptics.triggerSoftTap(context)
+                                                    replyTarget = msg
+                                                },
+                                                onDoubleTapHeart = {
+                                                    CelebrationHaptics.triggerSoftTap(context)
+                                                    viewModel.reactCoupleChat(msg.id, msg.reaction, "❤️")
+                                                    burstKind = RomanticBurstKind.LOVE_RAIN
+                                                    burstTrigger++
+                                                },
                                                 onTapOrLongPress = { selectedMessageForMenu = msg }
                                             )
                                         }
@@ -834,75 +1079,45 @@ fun CoupleChatScreen(
                             }
                         }
                     }
-                }
 
-                // Expandable Romantic Feature Tray (+ Photo, Date Invite, Daily Question, Quick Phrases)
-                AnimatedVisibility(
-                    visible = showRomanticTray,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                        tonalElevation = 3.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    // WhatsApp-style Scroll-to-Bottom FAB with unread count badge
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp)
                     ) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = messages.isNotEmpty() && !isAtBottom,
+                            enter = scaleIn() + fadeIn(),
+                            exit = scaleOut() + fadeOut()
                         ) {
-                            item {
-                                AssistChip(
+                            Box {
+                                SmallFloatingActionButton(
                                     onClick = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        unreadBelowCount = 0
+                                        coroutineScope.launch {
+                                            listState.animateScrollToItem(messages.size)
+                                        }
                                     },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text("Kirim Foto") },
-                                    modifier = Modifier.testTag("couple_chat_photo_action")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = {
-                                        showRomanticTray = false
-                                        showDateInviteDialog = true
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                                    },
-                                    label = { Text("Ajakan Kencan") },
-                                    modifier = Modifier.testTag("couple_chat_date_invite_action")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = {
-                                        showRomanticTray = false
-                                        showDailyQuestionDialog = true
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-                                    },
-                                    label = { Text("Pertanyaan Harian") },
-                                    modifier = Modifier.testTag("couple_chat_question_action")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = {
-                                        showRomanticTray = false
-                                        showQuickPhrases = !showQuickPhrases
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text("Kalimat Manis") },
-                                    modifier = Modifier.testTag("couple_chat_quick_phrase_toggle")
-                                )
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("couple_chat_scroll_bottom_fab")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Gulir ke pesan terbaru"
+                                    )
+                                }
+                                if (unreadBelowCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Text(unreadBelowCount.toString())
+                                    }
+                                }
                             }
                         }
                     }
@@ -978,7 +1193,7 @@ fun CoupleChatScreen(
                                 }
                                 IconButton(
                                     onClick = { replyTarget = null },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Filled.Close, contentDescription = "Batalkan balasan")
                                 }
@@ -1022,7 +1237,9 @@ fun CoupleChatScreen(
                     }
                 }
 
-                // Active Voice Recording Bar OR Standard WhatsApp-style Composer Bar
+                // Active Voice Recording Bar OR WhatsApp-style Composer Bar
+                val density = LocalDensity.current
+                val cancelDragThresholdPx = with(density) { 90.dp.toPx() }
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp,
@@ -1030,6 +1247,7 @@ fun CoupleChatScreen(
                 ) {
                     if (audioRecorder.isRecording) {
                         val timeText = String.format(Locale.US, "%02d:%02d", recordingSeconds / 60, recordingSeconds % 60)
+                        val isCancelling = holdDragLeftPx <= -cancelDragThresholdPx * 0.7f
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1040,9 +1258,11 @@ fun CoupleChatScreen(
                             IconButton(
                                 onClick = {
                                     audioRecorder.stopAndDiscard()
+                                    isHoldRecording = false
+                                    holdDragLeftPx = 0f
                                     recordingSeconds = 0
                                 },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DeleteOutline,
@@ -1052,7 +1272,7 @@ fun CoupleChatScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.errorContainer,
+                                color = if (isCancelling) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
@@ -1061,20 +1281,28 @@ fun CoupleChatScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     PulsingHeartIcon(
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = if (isCancelling) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "Merekam suara... $timeText / 00:45",
+                                        text = when {
+                                            isCancelling -> "Lepas untuk membatalkan rekaman"
+                                            isHoldRecording -> "◀ Geser kiri batal • $timeText / 00:45"
+                                            else -> "Merekam suara... $timeText / 00:45"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                        color = if (isCancelling) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             Surface(
                                 onClick = {
                                     val rec = audioRecorder.stopAndReturn()
+                                    isHoldRecording = false
+                                    holdDragLeftPx = 0f
                                     recordingSeconds = 0
                                     if (rec != null) {
                                         val (file, sec) = rec
@@ -1101,33 +1329,33 @@ fun CoupleChatScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             IconButton(
-                                onClick = { showRomanticTray = !showRomanticTray },
+                                onClick = { showAttachmentSheet = true },
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("couple_chat_tray_toggle")
                             ) {
                                 Icon(
-                                    imageVector = if (showRomanticTray) Icons.Filled.Close else Icons.Filled.Add,
-                                    contentDescription = "Menu foto, kencan, pertanyaan",
-                                    tint = if (showRomanticTray) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Menu lampiran chat",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
 
                             IconButton(
-                                onClick = { isLoveNoteMode = !isLoveNoteMode },
+                                onClick = { showStickerDrawer = !showStickerDrawer },
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("couple_chat_love_mode_toggle")
+                                    .size(48.dp)
+                                    .testTag("couple_chat_sticker_toggle")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = "Mode Surat Cinta",
-                                    tint = if (isLoveNoteMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    imageVector = if (showStickerDrawer) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions,
+                                    contentDescription = "Pilih stiker romantis",
+                                    tint = if (showStickerDrawer) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
@@ -1148,7 +1376,7 @@ fun CoupleChatScreen(
                                 },
                                 placeholder = {
                                     Text(
-                                        text = if (isLoveNoteMode) "Tulis surat cinta..." else "Pesan untuk $partnerName...",
+                                        text = if (isLoveNoteMode) "Tulis surat cinta..." else "Pesan...",
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1170,27 +1398,102 @@ fun CoupleChatScreen(
                             val hasText = inputText.isNotBlank()
                             if (!hasText) {
                                 IconButton(
-                                    onClick = {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            permissionNotice = null
-                                            if (audioRecorder.startRecording()) {
-                                                recordingSeconds = 0
-                                            }
-                                        } else {
-                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    },
+                                    onClick = launchCamera,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(48.dp)
+                                        .testTag("couple_chat_camera_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = "Ambil foto kamera",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .pointerInput(family.id, member.uid, replyTarget?.id) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val downTime = System.currentTimeMillis()
+                                                var holdStarted = false
+                                                var dragTotalX = 0f
+                                                val startX = down.position.x
+
+                                                while (true) {
+                                                    val event = withTimeoutOrNull(80L) { awaitPointerEvent() }
+                                                    val elapsed = System.currentTimeMillis() - downTime
+                                                    if (!holdStarted && elapsed >= 260L) {
+                                                        val granted = ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            Manifest.permission.RECORD_AUDIO
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        if (granted) {
+                                                            permissionNotice = null
+                                                            if (audioRecorder.startRecording()) {
+                                                                holdStarted = true
+                                                                isHoldRecording = true
+                                                                recordingSeconds = 0
+                                                                holdDragLeftPx = 0f
+                                                                CelebrationHaptics.triggerSoftTap(context)
+                                                            }
+                                                        } else {
+                                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            break
+                                                        }
+                                                    }
+                                                    if (event == null) continue
+                                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                                    if (change == null || !change.pressed) {
+                                                        if (holdStarted) {
+                                                            val cancelled = dragTotalX <= -cancelDragThresholdPx * 0.7f
+                                                            if (cancelled) {
+                                                                audioRecorder.stopAndDiscard()
+                                                            } else {
+                                                                val rec = audioRecorder.stopAndReturn()
+                                                                if (rec != null) {
+                                                                    val (file, sec) = rec
+                                                                    viewModel.sendCoupleVoiceNote(file, sec, family, member, myRoleLabel, replyTarget)
+                                                                    replyTarget = null
+                                                                }
+                                                            }
+                                                            isHoldRecording = false
+                                                            holdDragLeftPx = 0f
+                                                            recordingSeconds = 0
+                                                        } else {
+                                                            // Quick tap -> toggle tap-mode recording
+                                                            val granted = ContextCompat.checkSelfPermission(
+                                                                context,
+                                                                Manifest.permission.RECORD_AUDIO
+                                                            ) == PackageManager.PERMISSION_GRANTED
+                                                            if (granted) {
+                                                                permissionNotice = null
+                                                                if (audioRecorder.startRecording()) {
+                                                                    isHoldRecording = false
+                                                                    recordingSeconds = 0
+                                                                    CelebrationHaptics.triggerSoftTap(context)
+                                                                }
+                                                            } else {
+                                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                            }
+                                                        }
+                                                        break
+                                                    } else if (holdStarted) {
+                                                        dragTotalX = (change.position.x - startX).coerceAtMost(0f)
+                                                        holdDragLeftPx = dragTotalX
+                                                        change.consume()
+                                                    }
+                                                }
+                                            }
+                                        }
                                         .testTag("couple_chat_mic_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
-                                        contentDescription = "Rekam pesan suara",
+                                        contentDescription = "Tahan atau ketuk untuk rekam suara",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -1210,6 +1513,7 @@ fun CoupleChatScreen(
                                         replyTo = replyTarget
                                     )
                                     viewModel.notifyTyping(family, member, false)
+                                    CelebrationHaptics.triggerSoftTap(context)
                                     if (!hasText || type == ChatMessageType.LOVE_NOTE) {
                                         burstKind = RomanticBurstKind.LOVE_RAIN
                                         burstTrigger++
@@ -1219,7 +1523,7 @@ fun CoupleChatScreen(
                                     replyTarget = null
                                     isLoveNoteMode = false
                                     showQuickPhrases = false
-                                    showRomanticTray = false
+                                    showStickerDrawer = false
                                 },
                                 shape = CircleShape,
                                 color = if (isLoveNoteMode || !hasText) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
@@ -1239,6 +1543,31 @@ fun CoupleChatScreen(
                         }
                     }
                 }
+
+                // Expandable Illustrated Sticker Picker Drawer
+                AnimatedVisibility(
+                    visible = showStickerDrawer && !audioRecorder.isRecording,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    CoupleStickerPickerDrawer(
+                        onSelectSticker = { sticker ->
+                            viewModel.sendCoupleSticker(
+                                family = family,
+                                member = member,
+                                roleLabel = myRoleLabel,
+                                stickerId = sticker.id,
+                                stickerLabel = "${sticker.label} — ${sticker.tagline}",
+                                replyTo = replyTarget
+                            )
+                            replyTarget = null
+                            showStickerDrawer = false
+                            burstKind = RomanticBurstKind.LOVE_RAIN
+                            burstTrigger++
+                        },
+                        onClose = { showStickerDrawer = false }
+                    )
+                }
             }
 
             // Festive Fullscreen Particle Overlay
@@ -1250,141 +1579,50 @@ fun CoupleChatScreen(
         }
     }
 
-    // Message Actions Dialog (Reactions, Reply, Pin, Copy, Delete)
+    // Modern WhatsApp-style Message Actions ModalBottomSheet + Floating Reaction Pill
     selectedMessageForMenu?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { selectedMessageForMenu = null },
-            title = {
-                Text(
-                    text = "${msg.senderName} • ${formatChatClock(msg.sentAtMillis)}",
-                    style = MaterialTheme.typography.titleSmall
+        MessageActionsBottomSheet(
+            message = msg,
+            isMine = msg.createdBy == member.uid,
+            clockLabel = formatChatClock(msg.sentAtMillis),
+            reactions = ROMANTIC_REACTIONS,
+            onReact = { emoji ->
+                viewModel.reactCoupleChat(msg.id, msg.reaction, emoji)
+                if (emoji == "❤️" || emoji == "😘") {
+                    burstKind = RomanticBurstKind.LOVE_RAIN
+                    burstTrigger++
+                }
+            },
+            onReply = { replyTarget = msg },
+            onTogglePin = { viewModel.toggleCoupleChatPin(msg) },
+            onCopy = { clipboard.setText(AnnotatedString(msg.message)) },
+            onDelete = { viewModel.deleteCoupleChat(msg.id) },
+            onDismiss = { selectedMessageForMenu = null }
+        )
+    }
+
+    if (showAttachmentSheet) {
+        ChatAttachmentBottomSheet(
+            isLoveModeActive = isLoveNoteMode,
+            onPickGallery = {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        ROMANTIC_REACTIONS.forEach { emoji ->
-                            val selected = msg.reaction == emoji
-                            Surface(
-                                onClick = {
-                                    viewModel.reactCoupleChat(msg.id, msg.reaction, emoji)
-                                    if (emoji == "❤️" || emoji == "😘") {
-                                        burstKind = RomanticBurstKind.LOVE_RAIN
-                                        burstTrigger++
-                                    }
-                                    selectedMessageForMenu = null
-                                },
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(42.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(emoji, style = MaterialTheme.typography.titleMedium)
-                                }
-                            }
-                        }
-                    }
+            onTakeCameraPhoto = launchCamera,
+            onOpenDateInvite = { showDateInviteDialog = true },
+            onOpenDailyQuestion = { showDailyQuestionDialog = true },
+            onToggleQuickPhrases = { showQuickPhrases = !showQuickPhrases },
+            onToggleLoveMode = { isLoveNoteMode = !isLoveNoteMode },
+            onDismiss = { showAttachmentSheet = false }
+        )
+    }
 
-                    Surface(
-                        onClick = {
-                            replyTarget = msg
-                            selectedMessageForMenu = null
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("Balas Pesan Ini", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            viewModel.toggleCoupleChatPin(msg)
-                            selectedMessageForMenu = null
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = if (msg.pinned) "Lepas Sematan" else "Sematkan ke Atas",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(msg.message))
-                            selectedMessageForMenu = null
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("Salin Teks", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-
-                    if (msg.createdBy == member.uid) {
-                        Surface(
-                            onClick = {
-                                viewModel.deleteCoupleChat(msg.id)
-                                selectedMessageForMenu = null
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Filled.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    "Hapus Pesan Saya",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedMessageForMenu = null }) {
-                    Text("Tutup")
-                }
-            }
+    if (showWallpaperSheet) {
+        WallpaperPickerBottomSheet(
+            currentStyle = chatWallpaperStyle,
+            onSelectStyle = onChangeWallpaperStyle,
+            onDismiss = { showWallpaperSheet = false }
         )
     }
 
@@ -1443,13 +1681,31 @@ private fun RomanticChatBubble(
     message: CoupleChatMessage,
     familyId: String,
     isMine: Boolean,
+    isHighlighted: Boolean,
     audioPlayer: ChatAudioPlayer,
-    resolveMediaFile: suspend (CoupleChatMessage, String) -> java.io.File?,
+    resolveMediaFile: suspend (CoupleChatMessage, String) -> File?,
     onOpenPhoto: (Any) -> Unit,
     onRespondDateInvite: (chatId: String, accept: Boolean) -> Unit,
     onReplyQuestion: (CoupleChatMessage) -> Unit,
+    onSwipeReply: () -> Unit,
+    onDoubleTapHeart: () -> Unit,
     onTapOrLongPress: () -> Unit
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val maxDragPx = with(density) { 68.dp.toPx() }
+    val thresholdPx = with(density) { 46.dp.toPx() }
+
+    var rawDragX by remember(message.id) { mutableFloatStateOf(0f) }
+    var triggeredHaptic by remember(message.id) { mutableStateOf(false) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = rawDragX,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "swipe_reply_offset"
+    )
+    val swipeProgress = (animatedDragX / thresholdPx).coerceIn(0f, 1f)
+
+    val isSticker = message.messageType == ChatMessageType.STICKER.name
     val isLoveNote = message.messageType == ChatMessageType.LOVE_NOTE.name
     val bubbleShape = if (isMine) {
         RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
@@ -1458,6 +1714,7 @@ private fun RomanticChatBubble(
     }
 
     val bubbleColor = when {
+        isHighlighted -> MaterialTheme.colorScheme.secondaryContainer
         isLoveNote && isMine -> MaterialTheme.colorScheme.secondaryContainer
         isLoveNote && !isMine -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
         isMine -> MaterialTheme.colorScheme.primaryContainer
@@ -1465,162 +1722,265 @@ private fun RomanticChatBubble(
     }
 
     val borderStroke = when {
+        isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.secondary)
         isLoveNote -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f))
         !isMine -> BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
         else -> null
     }
 
     Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
-    ) {
-        Column(
-            horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 310.dp)
-        ) {
-            Surface(
-                shape = bubbleShape,
-                color = bubbleColor,
-                border = borderStroke,
-                tonalElevation = if (isLoveNote) 3.dp else 1.dp,
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .combinedClickable(
-                        onClick = onTapOrLongPress,
-                        onLongClick = onTapOrLongPress
-                    )
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                ) {
-                    if (isLoveNote) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Surat Kecil Untukmu 💌",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.Bold
-                            )
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(message.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (rawDragX >= thresholdPx) {
+                            onSwipeReply()
                         }
-                    } else if (!isMine) {
-                        Text(
-                            text = "${message.senderName} • ${message.senderRoleLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
+                        rawDragX = 0f
+                        triggeredHaptic = false
+                    },
+                    onDragCancel = {
+                        rawDragX = 0f
+                        triggeredHaptic = false
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        val next = (rawDragX + dragAmount).coerceIn(0f, maxDragPx)
+                        if (next > 0f || dragAmount > 0f) {
+                            change.consume()
+                            rawDragX = next
+                            if (!triggeredHaptic && next >= thresholdPx) {
+                                triggeredHaptic = true
+                                CelebrationHaptics.triggerSoftTap(context)
+                            }
+                        }
                     }
+                )
+            }
+    ) {
+        if (swipeProgress > 0.05f) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .size(34.dp)
+                    .scale(0.6f + 0.45f * swipeProgress)
+                    .alpha(swipeProgress)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                        contentDescription = "Balas cepat",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
 
-                    // Quoted Reply Block
-                    if (!message.replyToPreview.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedDragX.roundToInt(), 0) },
+            contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart
+        ) {
+            Column(
+                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                modifier = Modifier.widthIn(max = 310.dp)
+            ) {
+                if (isSticker) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .combinedClickable(
+                                onDoubleClick = onDoubleTapHeart,
+                                onLongClick = onTapOrLongPress,
+                                onClick = onTapOrLongPress
+                            )
+                            .testTag("chat_bubble_${message.id}")
+                    ) {
+                        Column(horizontalAlignment = if (isMine) Alignment.End else Alignment.Start) {
+                            CoupleChatRichBubbleBody(
+                                message = message,
+                                familyId = familyId,
+                                isMine = isMine,
+                                audioPlayer = audioPlayer,
+                                resolveMediaFile = resolveMediaFile,
+                                onOpenPhoto = onOpenPhoto,
+                                onRespondDateInvite = onRespondDateInvite,
+                                onReplyQuestion = onReplyQuestion
+                            )
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(28.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(MaterialTheme.colorScheme.secondary)
+                                Text(
+                                    text = formatChatClock(message.sentAtMillis),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = message.replyToSender ?: "Pasangan",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = message.replyToPreview,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                if (isMine) {
+                                    Icon(
+                                        imageVector = if (message.readByPartner) Icons.Filled.DoneAll else Icons.Filled.Done,
+                                        contentDescription = if (message.readByPartner) "Sudah dibaca pasangan" else "Terkirim",
+                                        tint = if (message.readByPartner) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
                         }
                     }
-
-                    CoupleChatRichBubbleBody(
-                        message = message,
-                        familyId = familyId,
-                        isMine = isMine,
-                        audioPlayer = audioPlayer,
-                        resolveMediaFile = resolveMediaFile,
-                        onOpenPhoto = onOpenPhoto,
-                        onRespondDateInvite = onRespondDateInvite,
-                        onReplyQuestion = onReplyQuestion
-                    )
-
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                } else {
+                    Surface(
+                        shape = bubbleShape,
+                        color = bubbleColor,
+                        border = borderStroke,
+                        tonalElevation = if (isLoveNote || isHighlighted) 3.dp else 1.dp,
+                        modifier = Modifier
+                            .clip(bubbleShape)
+                            .combinedClickable(
+                                onDoubleClick = onDoubleTapHeart,
+                                onLongClick = onTapOrLongPress,
+                                onClick = onTapOrLongPress
+                            )
+                            .testTag("chat_bubble_${message.id}")
                     ) {
-                        if (message.pinned) {
-                            Icon(
-                                imageVector = Icons.Filled.PushPin,
-                                contentDescription = "Disematkan",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(12.dp)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            if (isLoveNote) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Surat Kecil Untukmu 💌",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else if (!isMine) {
+                                Text(
+                                    text = "${message.senderName} • ${message.senderRoleLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+
+                            if (!message.replyToPreview.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(28.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(MaterialTheme.colorScheme.secondary)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = message.replyToSender ?: "Pasangan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = message.replyToPreview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            CoupleChatRichBubbleBody(
+                                message = message,
+                                familyId = familyId,
+                                isMine = isMine,
+                                audioPlayer = audioPlayer,
+                                resolveMediaFile = resolveMediaFile,
+                                onOpenPhoto = onOpenPhoto,
+                                onRespondDateInvite = onRespondDateInvite,
+                                onReplyQuestion = onReplyQuestion
                             )
-                        }
-                        Text(
-                            text = formatChatClock(message.sentAtMillis),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (isMine) {
-                            Icon(
-                                imageVector = if (message.readByPartner) Icons.Filled.DoneAll else Icons.Filled.Done,
-                                contentDescription = if (message.readByPartner) "Sudah dibaca pasangan" else "Terkirim",
-                                tint = if (message.readByPartner) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(15.dp)
-                            )
+
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.align(Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (message.pinned) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PushPin,
+                                        contentDescription = "Disematkan",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = formatChatClock(message.sentAtMillis),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (isMine) {
+                                    Icon(
+                                        imageVector = if (message.readByPartner) Icons.Filled.DoneAll else Icons.Filled.Done,
+                                        contentDescription = if (message.readByPartner) "Sudah dibaca pasangan" else "Terkirim",
+                                        tint = if (message.readByPartner) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            if (!message.reaction.isNullOrBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = message.reaction,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                if (!message.reaction.isNullOrBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = message.reaction,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1680,7 +2040,7 @@ private fun CoupleChatEmptyHero(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Kirim pesan teks, suara, foto kenangan, ajakan kencan, hingga detak rindu bergetar khusus untuk Anda dan $partnerName.",
+                    text = "Geser kanan untuk balas cepat, ketuk 2x untuk beri ❤️, kirim stiker, foto kamera, pesan suara, hingga sinyal rindu bersama $partnerName.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -1706,28 +2066,14 @@ private fun CoupleChatEmptyHero(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMiniHeart(
-    center: Offset,
-    sizePx: Float,
-    color: Color
-) {
-    val path = Path().apply {
-        val x = center.x
-        val y = center.y
-        moveTo(x, y + sizePx * 0.45f)
-        cubicTo(
-            x - sizePx * 0.9f, y - sizePx * 0.15f,
-            x - sizePx * 0.45f, y - sizePx * 0.95f,
-            x, y - sizePx * 0.35f
-        )
-        cubicTo(
-            x + sizePx * 0.45f, y - sizePx * 0.95f,
-            x + sizePx * 0.9f, y - sizePx * 0.15f,
-            x, y + sizePx * 0.45f
-        )
-        close()
-    }
-    drawPath(path = path, color = color)
+private fun createTempCameraUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "couple_chat_camera").apply { mkdirs() }
+    val photoFile = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        photoFile
+    )
 }
 
 private fun formatChatClock(millis: Long): String {

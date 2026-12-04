@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -36,10 +38,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,10 +66,15 @@ import com.example.data.model.TaskStatus
 import com.example.notifications.FamilyAlarmManager
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressiveFormBottomSheet
+import com.example.ui.components.ExpressivePillTabBar
+import com.example.ui.components.ExpressiveTabItem
+import com.example.ui.components.GradientHeroCard
 import com.example.ui.components.LoadingStateBox
 import com.example.ui.components.ModuleTopBar
 import com.example.ui.components.SoftBlushCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.warmAtmosphericBackground
 import com.example.ui.viewmodel.PlannerFinanceViewModel
 
 @Composable
@@ -88,80 +94,76 @@ fun PlannerScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            ModuleTopBar(
-                title = "My Planner",
-                subtitle = "Jadwal, alarm musik & daftar tugas keluarga"
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (selectedTab == 0) showAddEventDialog = true else showAddTaskDialog = true
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("planner_add_fab")
+    Box(modifier = Modifier.fillMaxSize().warmAtmosphericBackground()) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                ModuleTopBar(
+                    title = "My Planner",
+                    subtitle = "Jadwal, alarm musik & daftar tugas keluarga"
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = {
+                        if (selectedTab == 0) showAddEventDialog = true else showAddTaskDialog = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("planner_add_fab")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Tambah")
+                }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Tambah")
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Acara & Alarm") }
+                ExpressivePillTabBar(
+                    tabs = listOf(
+                        ExpressiveTabItem("Acara & Alarm", Icons.Filled.CalendarMonth),
+                        ExpressiveTabItem("Daftar Tugas", Icons.Filled.CheckCircle)
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it }
                 )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Daftar Tugas") }
-                )
-            }
 
-            if (selectedTab == 0) {
-                when (eventsState) {
-                    is UiState.Loading -> LoadingStateBox()
-                    is UiState.Error -> BoxPadding { ErrorStateCard(eventsState.message) }
-                    is UiState.Success -> {
-                        val events = eventsState.data
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item {
-                                SoftBlushCard(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                if (selectedTab == 0) {
+                    when (eventsState) {
+                        is UiState.Loading -> LoadingStateBox()
+                        is UiState.Error -> BoxPadding { ErrorStateCard(eventsState.message) }
+                        is UiState.Success -> {
+                            val events = eventsState.data
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    GradientHeroCard(
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
-                                            modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Icon(Icons.Filled.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Spacer(Modifier.width(10.dp))
-                                            Column {
-                                                Text("Pengingat Alarm HP Aktif", style = MaterialTheme.typography.titleSmall)
-                                                Text(
-                                                    "Mode nada: ${alarmToneMode.labelId}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Filled.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                Spacer(Modifier.width(10.dp))
+                                                Column {
+                                                    Text("Pengingat Alarm HP Aktif", style = MaterialTheme.typography.titleSmall)
+                                                    Text(
+                                                        "Mode nada: ${alarmToneMode.labelId}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
-                                        }
                                         TextButton(onClick = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                                 !FamilyAlarmManager.hasNotificationPermission(context)
@@ -311,6 +313,7 @@ fun PlannerScreen(
             }
         }
     }
+    }
 
     if (showAddEventDialog) {
         var title by remember { mutableStateOf("") }
@@ -321,106 +324,101 @@ fun PlannerScreen(
         var reminderEnabled by remember { mutableStateOf(true) }
         var test10Seconds by remember { mutableStateOf(false) }
 
-        AlertDialog(
-            onDismissRequest = { showAddEventDialog = false },
-            title = { Text("Tambah Acara & Alarm") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Judul Acara") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = daysOffsetText,
-                        onValueChange = { daysOffsetText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Berapa hari dari hari ini?") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        EventCategory.entries.take(2).forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.labelId) }
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        EventCategory.entries.drop(2).forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.labelId) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = location,
-                        onValueChange = { location = it },
-                        label = { Text("Lokasi (opsional)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text("Catatan") }
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Alarm Pengingat (${alarmToneMode.labelId})", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = reminderEnabled,
-                            onCheckedChange = { checked ->
-                                reminderEnabled = checked
-                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !FamilyAlarmManager.hasNotificationPermission(context)
-                                ) {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                        )
-                    }
-                    if (reminderEnabled) {
-                        FilterChip(
-                            selected = test10Seconds,
-                            onClick = { test10Seconds = !test10Seconds },
-                            label = { Text(if (test10Seconds) "Bunyikan 10 detik lagi (Tes)" else "Ingatkan 1 jam sebelum acara") }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val days = daysOffsetText.toLongOrNull() ?: 0L
-                        val targetMillis = System.currentTimeMillis() + days * 86_400_000L
-                        viewModel.addEvent(
-                            familyId = family.id,
-                            memberUids = family.memberUids,
-                            title = title,
-                            eventDateMillis = targetMillis,
-                            category = category,
-                            location = location,
-                            description = description,
-                            reminderEnabled = reminderEnabled,
-                            context = context,
-                            toneMode = alarmToneMode,
-                            reminderDelaySeconds = if (test10Seconds) 10L else null
-                        )
-                        showAddEventDialog = false
-                    },
-                    enabled = title.isNotBlank()
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddEventDialog = false }) { Text("Batal") }
+        ExpressiveFormBottomSheet(
+            title = "Tambah Acara & Alarm",
+            subtitle = "Atur jadwal keluarga dengan pengingat nada lembut",
+            confirmEnabled = title.isNotBlank(),
+            onDismiss = { showAddEventDialog = false },
+            onConfirm = {
+                val days = daysOffsetText.toLongOrNull() ?: 0L
+                val targetMillis = System.currentTimeMillis() + days * 86_400_000L
+                viewModel.addEvent(
+                    familyId = family.id,
+                    memberUids = family.memberUids,
+                    title = title,
+                    eventDateMillis = targetMillis,
+                    category = category,
+                    location = location,
+                    description = description,
+                    reminderEnabled = reminderEnabled,
+                    context = context,
+                    toneMode = alarmToneMode,
+                    reminderDelaySeconds = if (test10Seconds) 10L else null
+                )
+                showAddEventDialog = false
             }
-        )
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Judul Acara") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = daysOffsetText,
+                onValueChange = { daysOffsetText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Berapa hari dari hari ini?") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EventCategory.entries.take(2).forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat.labelId) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EventCategory.entries.drop(2).forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat.labelId) }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = location,
+                onValueChange = { location = it },
+                label = { Text("Lokasi (opsional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Catatan") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Alarm Pengingat (${alarmToneMode.labelId})", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = reminderEnabled,
+                    onCheckedChange = { checked ->
+                        reminderEnabled = checked
+                        if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !FamilyAlarmManager.hasNotificationPermission(context)
+                        ) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
+            }
+            if (reminderEnabled) {
+                FilterChip(
+                    selected = test10Seconds,
+                    onClick = { test10Seconds = !test10Seconds },
+                    label = { Text(if (test10Seconds) "Bunyikan 10 detik lagi (Tes)" else "Ingatkan 1 jam sebelum acara") }
+                )
+            }
+        }
     }
 
     if (showAddTaskDialog) {
@@ -429,59 +427,53 @@ fun PlannerScreen(
         var notes by remember { mutableStateOf("") }
         var priority by remember { mutableStateOf(TaskPriority.SEDANG) }
 
-        AlertDialog(
-            onDismissRequest = { showAddTaskDialog = false },
-            title = { Text("Tambah Tugas Keluarga") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Nama Tugas") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TaskPriority.entries.forEach { p ->
-                            FilterChip(
-                                selected = priority == p,
-                                onClick = { priority = p },
-                                label = { Text(p.labelId) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = assignee,
-                        onValueChange = { assignee = it },
-                        label = { Text("Penanggung Jawab") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("Catatan") }
+        ExpressiveFormBottomSheet(
+            title = "Tambah Tugas Keluarga",
+            subtitle = "Bagi pekerjaan rumah dengan jelas dan ringan",
+            confirmEnabled = title.isNotBlank(),
+            onDismiss = { showAddTaskDialog = false },
+            onConfirm = {
+                viewModel.addTask(
+                    familyId = family.id,
+                    memberUids = family.memberUids,
+                    title = title,
+                    priority = priority,
+                    assigneeName = assignee,
+                    notes = notes
+                )
+                showAddTaskDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Nama Tugas") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TaskPriority.entries.forEach { p ->
+                    FilterChip(
+                        selected = priority == p,
+                        onClick = { priority = p },
+                        label = { Text(p.labelId) }
                     )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.addTask(
-                            familyId = family.id,
-                            memberUids = family.memberUids,
-                            title = title,
-                            priority = priority,
-                            assigneeName = assignee,
-                            notes = notes
-                        )
-                        showAddTaskDialog = false
-                    },
-                    enabled = title.isNotBlank()
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddTaskDialog = false }) { Text("Batal") }
             }
-        )
+            OutlinedTextField(
+                value = assignee,
+                onValueChange = { assignee = it },
+                label = { Text("Penanggung Jawab") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Catatan") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 

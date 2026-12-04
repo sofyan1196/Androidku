@@ -38,6 +38,13 @@ enum class NotificationCategory {
     ALSHAMIRA_UPDATES
 }
 
+enum class ChatWallpaperStyle(val labelId: String) {
+    ROMANTIC_HEARTS("Hati Romantis"),
+    WARM_CLASSIC("Klasik Hangat"),
+    STARRY_NIGHT("Bintang Malam"),
+    MINIMAL_CLEAN("Bersih Minimalis")
+}
+
 data class UserAppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePalette: ThemePalette = ThemePalette.BLUSH,
@@ -50,7 +57,8 @@ data class UserAppPreferences(
     val notifCoupleChatEnabled: Boolean = true,
     val notifMissYouAndDateEnabled: Boolean = true,
     val notifLoveAndCapsuleEnabled: Boolean = true,
-    val notifAlshamiraUpdatesEnabled: Boolean = true
+    val notifAlshamiraUpdatesEnabled: Boolean = true,
+    val chatWallpaperStyle: ChatWallpaperStyle = ChatWallpaperStyle.ROMANTIC_HEARTS
 )
 
 object ActiveChatScreenState {
@@ -121,26 +129,34 @@ class FamilyNotificationTracker(context: Context) {
     }
 
     @Synchronized
-    fun appendAndGetRecentChatLines(
-        senderName: String,
-        text: String,
-        timestampMillis: Long
-    ): List<CachedChatNotifLine> {
+    fun getRecentChatLines(): List<CachedChatNotifLine> {
         val raw = prefs.getString(KEY_CHAT_LINES_JSON, "[]") ?: "[]"
         val list = mutableListOf<CachedChatNotifLine>()
         runCatching {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val text = obj.optString("t", "")
+                if (text.isBlank()) continue
                 list.add(
                     CachedChatNotifLine(
                         senderName = obj.optString("s", "Pasangan"),
-                        text = obj.optString("t", ""),
+                        text = text,
                         timestampMillis = obj.optLong("ts", System.currentTimeMillis())
                     )
                 )
             }
         }
+        return list
+    }
+
+    @Synchronized
+    fun appendAndGetRecentChatLines(
+        senderName: String,
+        text: String,
+        timestampMillis: Long
+    ): List<CachedChatNotifLine> {
+        val list = getRecentChatLines().toMutableList()
         list.add(CachedChatNotifLine(senderName, text, timestampMillis))
         val trimmed = list.takeLast(8)
         val outArr = JSONArray()
@@ -185,6 +201,7 @@ class AppPreferencesRepository(private val context: Context) {
         val NOTIF_MISS_YOU_DATE = booleanPreferencesKey("notif_miss_you_date")
         val NOTIF_LOVE_CAPSULE = booleanPreferencesKey("notif_love_capsule")
         val NOTIF_ALSHAMIRA_UPDATES = booleanPreferencesKey("notif_alshamira_updates")
+        val CHAT_WALLPAPER = stringPreferencesKey("chat_wallpaper")
     }
 
     val preferencesFlow: Flow<UserAppPreferences> = context.appPreferencesDataStore.data.map { prefs ->
@@ -204,7 +221,9 @@ class AppPreferencesRepository(private val context: Context) {
             notifCoupleChatEnabled = prefs[Keys.NOTIF_COUPLE_CHAT] ?: true,
             notifMissYouAndDateEnabled = prefs[Keys.NOTIF_MISS_YOU_DATE] ?: true,
             notifLoveAndCapsuleEnabled = prefs[Keys.NOTIF_LOVE_CAPSULE] ?: true,
-            notifAlshamiraUpdatesEnabled = prefs[Keys.NOTIF_ALSHAMIRA_UPDATES] ?: true
+            notifAlshamiraUpdatesEnabled = prefs[Keys.NOTIF_ALSHAMIRA_UPDATES] ?: true,
+            chatWallpaperStyle = ChatWallpaperStyle.entries.firstOrNull { it.name == prefs[Keys.CHAT_WALLPAPER] }
+                ?: ChatWallpaperStyle.ROMANTIC_HEARTS
         )
     }
 
@@ -244,6 +263,10 @@ class AppPreferencesRepository(private val context: Context) {
                 NotificationCategory.ALSHAMIRA_UPDATES -> prefs[Keys.NOTIF_ALSHAMIRA_UPDATES] = enabled
             }
         }
+    }
+
+    suspend fun setChatWallpaperStyle(style: ChatWallpaperStyle) {
+        context.appPreferencesDataStore.edit { it[Keys.CHAT_WALLPAPER] = style.name }
     }
 
     suspend fun addCustomHeroPhoto(path: String) {

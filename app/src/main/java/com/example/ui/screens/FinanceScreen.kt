@@ -23,7 +23,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -34,10 +36,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,10 +65,15 @@ import com.example.data.model.SavingsGoalCategory
 import com.example.data.model.TransactionType
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpressiveFormBottomSheet
+import com.example.ui.components.ExpressivePillTabBar
+import com.example.ui.components.ExpressiveTabItem
+import com.example.ui.components.GradientHeroCard
 import com.example.ui.components.LoadingStateBox
 import com.example.ui.components.ModuleTopBar
 import com.example.ui.components.SoftBlushCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.warmAtmosphericBackground
 import com.example.ui.theme.SageSuccess
 import com.example.ui.theme.SoftSageContainer
 import com.example.ui.viewmodel.PlannerFinanceViewModel
@@ -96,95 +101,86 @@ fun FinanceScreen(
     val totalIncome = transactions.filter { it.txType == TransactionType.PEMASUKAN.name }.sumOf { it.amount }
     val totalExpense = transactions.filter { it.txType == TransactionType.PENGELUARAN.name }.sumOf { it.amount }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            ModuleTopBar(
-                title = "My Finance",
-                subtitle = "Keuangan keluarga & target tabungan impian"
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    when (selectedTab) {
-                        0 -> showAddTxDialog = true
-                        1 -> showAddBudgetDialog = true
-                        else -> showAddGoalDialog = true
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("finance_add_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Tambah")
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // Balance Summary
-            SoftBlushCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-            ) {
-                Text(
-                    text = "Saldo Tercatat (${monthLabelId(currentMonthKey())})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(modifier = Modifier.fillMaxSize().warmAtmosphericBackground()) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                ModuleTopBar(
+                    title = "My Finance",
+                    subtitle = "Keuangan keluarga & target tabungan impian"
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = formatRupiah(totalIncome - totalExpense),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = {
+                        when (selectedTab) {
+                            0 -> showAddTxDialog = true
+                            1 -> showAddBudgetDialog = true
+                            else -> showAddGoalDialog = true
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("finance_add_fab")
                 ) {
-                    Column {
-                        Text("Pemasukan", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            formatRupiah(totalIncome),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = SageSuccess
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Pengeluaran", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            formatRupiah(totalExpense),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
+                    Icon(Icons.Filled.Add, contentDescription = "Tambah")
                 }
             }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                // Balance Summary Expressive Gradient Hero
+                GradientHeroCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Saldo Tercatat (${monthLabelId(currentMonthKey())})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = formatRupiah(totalIncome - totalExpense),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Pemasukan", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                formatRupiah(totalIncome),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SageSuccess
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Pengeluaran", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                formatRupiah(totalExpense),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
 
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Transaksi", maxLines = 1) }
+                ExpressivePillTabBar(
+                    tabs = listOf(
+                        ExpressiveTabItem("Transaksi", Icons.Filled.AccountBalanceWallet),
+                        ExpressiveTabItem("Anggaran", Icons.Filled.PieChart),
+                        ExpressiveTabItem("Tabungan", Icons.Filled.Savings, testTag = "finance_tab_savings")
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it }
                 )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Anggaran", maxLines = 1) }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Tabungan", maxLines = 1) },
-                    modifier = Modifier.testTag("finance_tab_savings")
-                )
-            }
 
             if (selectedTab == 0) {
                 when (transactionsState) {
@@ -327,9 +323,11 @@ fun FinanceScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             item {
-                                SoftBlushCard(
+                                GradientHeroCard(
                                     modifier = Modifier.fillMaxWidth(),
-                                    containerColor = SoftSageContainer.copy(alpha = 0.65f)
+                                    startColor = SoftSageContainer.copy(alpha = 0.85f),
+                                    endColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    borderColor = SageSuccess.copy(alpha = 0.25f)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
@@ -484,6 +482,7 @@ fun FinanceScreen(
             }
         }
     }
+    }
 
     if (showAddTxDialog) {
         var title by remember { mutableStateOf("") }
@@ -493,127 +492,115 @@ fun FinanceScreen(
         var txType by remember { mutableStateOf(TransactionType.PENGELUARAN) }
         var visibility by remember { mutableStateOf(DataVisibility.FAMILY) }
 
-        AlertDialog(
-            onDismissRequest = { showAddTxDialog = false },
-            title = { Text("Catat Transaksi") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TransactionType.entries.forEach { t ->
-                            FilterChip(
-                                selected = txType == t,
-                                onClick = { txType = t },
-                                label = { Text(t.labelId) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Keterangan") },
-                        singleLine = true
+        ExpressiveFormBottomSheet(
+            title = "Catat Transaksi",
+            subtitle = "Pemasukan atau pengeluaran kas keluarga & pribadi",
+            confirmEnabled = title.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0,
+            onDismiss = { showAddTxDialog = false },
+            onConfirm = {
+                val amt = amountText.toDoubleOrNull() ?: 0.0
+                if (amt > 0 && title.isNotBlank()) {
+                    viewModel.addTransaction(
+                        familyId = family.id,
+                        memberUids = family.memberUids,
+                        title = title,
+                        amount = amt,
+                        txType = txType,
+                        category = category,
+                        visibility = visibility,
+                        notes = notes
                     )
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Nominal (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = { Text("Kategori") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DataVisibility.entries.forEach { vis ->
-                            FilterChip(
-                                selected = visibility == vis,
-                                onClick = { visibility = vis },
-                                label = { Text(if (vis == DataVisibility.PRIVATE) "Pribadi (Terkunci)" else "Keluarga") }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("Catatan (opsional)") }
+                    showAddTxDialog = false
+                }
+            }
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TransactionType.entries.forEach { t ->
+                    FilterChip(
+                        selected = txType == t,
+                        onClick = { txType = t },
+                        label = { Text(t.labelId) }
                     )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val amt = amountText.toDoubleOrNull() ?: 0.0
-                        if (amt > 0 && title.isNotBlank()) {
-                            viewModel.addTransaction(
-                                familyId = family.id,
-                                memberUids = family.memberUids,
-                                title = title,
-                                amount = amt,
-                                txType = txType,
-                                category = category,
-                                visibility = visibility,
-                                notes = notes
-                            )
-                            showAddTxDialog = false
-                        }
-                    },
-                    enabled = title.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddTxDialog = false }) { Text("Batal") }
             }
-        )
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Keterangan") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Nominal (Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = { Text("Kategori") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DataVisibility.entries.forEach { vis ->
+                    FilterChip(
+                        selected = visibility == vis,
+                        onClick = { visibility = vis },
+                        label = { Text(if (vis == DataVisibility.PRIVATE) "Pribadi (Terkunci)" else "Keluarga") }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Catatan (opsional)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     if (showAddBudgetDialog) {
         var category by remember { mutableStateOf("Kebutuhan Alshamira") }
         var limitText by remember { mutableStateOf("") }
 
-        AlertDialog(
-            onDismissRequest = { showAddBudgetDialog = false },
-            title = { Text("Atur Anggaran Bulanan") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = { Text("Kategori") },
-                        singleLine = true
+        ExpressiveFormBottomSheet(
+            title = "Atur Anggaran Bulanan",
+            subtitle = "Pantau batas belanja tiap kategori rumah tangga",
+            confirmEnabled = category.isNotBlank() && (limitText.toDoubleOrNull() ?: 0.0) > 0.0,
+            onDismiss = { showAddBudgetDialog = false },
+            onConfirm = {
+                val limit = limitText.toDoubleOrNull() ?: 0.0
+                if (category.isNotBlank() && limit > 0.0) {
+                    viewModel.saveBudget(
+                        familyId = family.id,
+                        memberUids = family.memberUids,
+                        category = category,
+                        limitAmount = limit
                     )
-                    OutlinedTextField(
-                        value = limitText,
-                        onValueChange = { limitText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Batas Anggaran (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
+                    showAddBudgetDialog = false
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val limit = limitText.toDoubleOrNull() ?: 0.0
-                        if (category.isNotBlank() && limit > 0.0) {
-                            viewModel.saveBudget(
-                                familyId = family.id,
-                                memberUids = family.memberUids,
-                                category = category,
-                                limitAmount = limit
-                            )
-                            showAddBudgetDialog = false
-                        }
-                    },
-                    enabled = category.isNotBlank() && (limitText.toDoubleOrNull() ?: 0.0) > 0.0
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddBudgetDialog = false }) { Text("Batal") }
             }
-        )
+        ) {
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = { Text("Kategori") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = limitText,
+                onValueChange = { limitText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Batas Anggaran (Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     if (showAddGoalDialog) {
@@ -622,128 +609,111 @@ fun FinanceScreen(
         var targetText by remember { mutableStateOf("") }
         var initialText by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
+        val targetVal = targetText.toDoubleOrNull() ?: 0.0
 
-        AlertDialog(
-            onDismissRequest = { showAddGoalDialog = false },
-            title = { Text("Target Tabungan Impian") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Nama Impian (mis. Dana TK Alshamira)") },
-                        singleLine = true
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        SavingsGoalCategory.entries.forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.labelId) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = targetText,
-                        onValueChange = { targetText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Target Dana (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = initialText,
-                        onValueChange = { initialText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Saldo Awal (opsional, Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("Catatan atau Doa Bersama (opsional)") }
+        ExpressiveFormBottomSheet(
+            title = "Target Tabungan Impian",
+            subtitle = "Wujudkan impian masa depan bersama pasangan & Alshamira",
+            confirmEnabled = title.isNotBlank() && targetVal > 0.0,
+            onDismiss = { showAddGoalDialog = false },
+            onConfirm = {
+                viewModel.addSavingsGoal(
+                    familyId = family.id,
+                    memberUids = family.memberUids,
+                    title = title,
+                    category = category,
+                    targetAmount = targetVal,
+                    initialSavedAmount = initialText.toDoubleOrNull() ?: 0.0,
+                    targetDateMillis = System.currentTimeMillis() + 365L * 86_400_000L,
+                    notes = notes
+                )
+                showAddGoalDialog = false
+            }
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Nama Impian (mis. Dana TK Alshamira)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SavingsGoalCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat.labelId) }
                     )
                 }
-            },
-            confirmButton = {
-                val targetVal = targetText.toDoubleOrNull() ?: 0.0
-                Button(
-                    onClick = {
-                        viewModel.addSavingsGoal(
-                            familyId = family.id,
-                            memberUids = family.memberUids,
-                            title = title,
-                            category = category,
-                            targetAmount = targetVal,
-                            initialSavedAmount = initialText.toDoubleOrNull() ?: 0.0,
-                            targetDateMillis = System.currentTimeMillis() + 365L * 86_400_000L,
-                            notes = notes
-                        )
-                        showAddGoalDialog = false
-                    },
-                    enabled = title.isNotBlank() && targetVal > 0.0
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddGoalDialog = false }) { Text("Batal") }
             }
-        )
+            OutlinedTextField(
+                value = targetText,
+                onValueChange = { targetText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Target Dana (Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = initialText,
+                onValueChange = { initialText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Saldo Awal (opsional, Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Catatan atau Doa Bersama (opsional)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     val goalToDeposit = depositTargetGoal
     if (goalToDeposit != null) {
         var depositText by remember { mutableStateOf("100000") }
-        AlertDialog(
-            onDismissRequest = { depositTargetGoal = null },
-            title = { Text("Setor ke ${goalToDeposit.title}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Terkumpul saat ini: ${formatRupiah(goalToDeposit.savedAmount)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "50 rb" to "50000",
-                            "100 rb" to "100000",
-                            "250 rb" to "250000",
-                            "500 rb" to "500000"
-                        ).forEach { (label, raw) ->
-                            FilterChip(
-                                selected = depositText == raw,
-                                onClick = { depositText = raw },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = depositText,
-                        onValueChange = { depositText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Nominal Setoran (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
+        val amount = depositText.toDoubleOrNull() ?: 0.0
+        ExpressiveFormBottomSheet(
+            title = "Setor ke ${goalToDeposit.title}",
+            subtitle = "Terkumpul saat ini: ${formatRupiah(goalToDeposit.savedAmount)}",
+            confirmLabel = "Setor Sekarang",
+            confirmEnabled = amount > 0.0,
+            onDismiss = { depositTargetGoal = null },
+            onConfirm = {
+                viewModel.depositToSavingsGoal(goalToDeposit.id, amount, goalToDeposit.title)
+                depositTargetGoal = null
+            }
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    "50 rb" to "50000",
+                    "100 rb" to "100000",
+                    "250 rb" to "250000",
+                    "500 rb" to "500000"
+                ).forEach { (label, raw) ->
+                    FilterChip(
+                        selected = depositText == raw,
+                        onClick = { depositText = raw },
+                        label = { Text(label) }
                     )
                 }
-            },
-            confirmButton = {
-                val amount = depositText.toDoubleOrNull() ?: 0.0
-                Button(
-                    onClick = {
-                        viewModel.depositToSavingsGoal(goalToDeposit.id, amount, goalToDeposit.title)
-                        depositTargetGoal = null
-                    },
-                    enabled = amount > 0.0
-                ) { Text("Setor Sekarang") }
-            },
-            dismissButton = {
-                TextButton(onClick = { depositTargetGoal = null }) { Text("Batal") }
             }
-        )
+            OutlinedTextField(
+                value = depositText,
+                onValueChange = { depositText = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Nominal Setoran (Rp)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }

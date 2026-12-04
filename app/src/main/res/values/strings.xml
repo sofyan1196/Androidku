@@ -10,4 +10,5 @@
     <string name="notif_permission_title">Aktifkan Notif Chat &amp; Keluarga</string>
     <string name="notif_permission_desc">Supaya pesan Chat Berdua, sinyal rindu, dan kabar Alshamira langsung muncul di layar kunci seperti WhatsApp.</string>
     <string name="notif_permission_action">Aktifkan Notif</string>
+    <string name="notif_action_reply">Balas</string>
 </resources>

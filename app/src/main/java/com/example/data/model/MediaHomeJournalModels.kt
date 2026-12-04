@@ -267,7 +267,8 @@ enum class ChatMessageType {
     PHOTO,
     VOICE,
     DATE_INVITE,
-    DAILY_QUESTION
+    DAILY_QUESTION,
+    STICKER
 }
 
 @Keep
@@ -285,6 +286,7 @@ data class CoupleChatMessage(
     val readByPartner: Boolean = false,
     val pinned: Boolean = false,
     val reaction: String? = null,
+    val stickerId: String? = null,
     val replyToId: String? = null,
     val replyToSender: String? = null,
     val replyToPreview: String? = null,
@@ -312,6 +314,7 @@ data class CoupleChatMessage(
         "readByPartner" to readByPartner,
         "pinned" to pinned,
         "reaction" to reaction?.takeIf { it.isNotBlank() },
+        "stickerId" to stickerId?.takeIf { it.isNotBlank() },
         "replyToId" to replyToId?.takeIf { it.isNotBlank() },
         "replyToSender" to replyToSender?.takeIf { it.isNotBlank() },
         "replyToPreview" to replyToPreview?.takeIf { it.isNotBlank() },
@@ -341,6 +344,7 @@ data class CouplePresence(
     val typingUpdatedAtMillis: Long = 0L,
     val missYouPulseAtMillis: Long = 0L,
     val missYouSenderName: String? = null,
+    val lastActiveAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -355,6 +359,7 @@ data class CouplePresence(
         "typingUpdatedAtMillis" to typingUpdatedAtMillis,
         "missYouPulseAtMillis" to missYouPulseAtMillis,
         "missYouSenderName" to missYouSenderName?.takeIf { it.isNotBlank() },
+        "lastActiveAtMillis" to lastActiveAtMillis,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null } as Map<String, Any>

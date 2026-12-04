@@ -236,28 +236,50 @@ fun CoupleChatRichBubbleBody(
                             isPlaying = isThisPlaying,
                             progressFraction = progressFraction,
                             activeColor = MaterialTheme.colorScheme.secondary,
-                            inactiveColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            inactiveColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            onSeek = { frac -> audioPlayer.seekToFraction(message.id, frac) }
                         )
                         Spacer(Modifier.height(2.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Pesan Suara 🎙️",
+                                text = "Pesan Suara • $formattedTime",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = formattedTime,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                onClick = { audioPlayer.togglePlaybackSpeed() },
+                                shape = RoundedCornerShape(50),
+                                color = if (audioPlayer.playbackSpeed > 1.2f) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
+                                },
+                                modifier = Modifier.testTag("voice_speed_${message.id}")
+                            ) {
+                                Text(
+                                    text = if (audioPlayer.playbackSpeed > 1.2f) "1.5x" else "1x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+
+        ChatMessageType.STICKER.name -> {
+            CoupleStickerVisual(
+                stickerId = message.stickerId,
+                fallbackText = message.message,
+                isMine = isMine
+            )
         }
 
         ChatMessageType.DATE_INVITE.name -> {

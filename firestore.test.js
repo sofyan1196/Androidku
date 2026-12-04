@@ -822,6 +822,42 @@ test("Couple chat allows husband and wife to chat, reply, react, mark read, pin,
       updatedAt: pastTime(500),
     })
   );
+
+  // Sticker creation & validation
+  await assertSucceeds(
+    sofyanDb.collection("couple_chats").doc("chat_sticker_01").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Sofyan Hadi",
+      senderRoleLabel: "Suami",
+      message: "Stiker: Peluk Hangat 🤗",
+      messageType: "STICKER",
+      stickerId: "warm_hug",
+      sentAtMillis: Date.now(),
+      readByPartner: false,
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    sofyanDb.collection("couple_chats").doc("chat_sticker_bad").set({
+      familyId: FAMILY_ID,
+      createdBy: SOFYAN_UID,
+      memberUids: [SOFYAN_UID, IMA_UID],
+      senderName: "Sofyan Hadi",
+      senderRoleLabel: "Suami",
+      message: "Stiker panjang",
+      messageType: "STICKER",
+      stickerId: "x".repeat(60),
+      sentAtMillis: Date.now(),
+      readByPartner: false,
+      pinned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 });
 
 test("Couple presence allows owner-only updates for mood, typing, and Miss You pulse while readable by partner", async () => {
@@ -843,8 +879,16 @@ test("Couple presence allows owner-only updates for mood, typing, and Miss You p
       typingUpdatedAtMillis: Date.now(),
       missYouPulseAtMillis: Date.now(),
       missYouSenderName: "Sofyan Hadi",
+      lastActiveAtMillis: Date.now(),
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    sofyanPresenceRef.update({
+      lastActiveAtMillis: Date.now(),
+      updatedAt: pastTime(400),
     })
   );
 
